@@ -3,7 +3,8 @@ use bevy::input::mouse::MouseMotion;
 use bevy::prelude::*;
 
 use crate::components::{
-    get_destination_by_key, Asteroid, AutopilotMenuContainer, AutopilotMenuItemButton, FlyingDragon, Moon, PilotCamera, Planet, Ship, Sun,
+    AUTOPILOT_DESTINATIONS, Asteroid, AutopilotMenuContainer, AutopilotMenuItemButton,
+    FlyingDragon, Moon, PilotCamera, Planet, Ship, Sun, get_destination_by_key,
 };
 use crate::resources::{AppState, AutoPilotState, AutopilotMenuState, FlightState};
 
@@ -16,25 +17,30 @@ pub struct FlightPlugin;
 
 impl Plugin for FlightPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<AutopilotMenuState>()
-            .add_systems(
-                Update,
+        app.init_resource::<AutopilotMenuState>().add_systems(
+            Update,
+            (
                 (
                     (
-                        (orbit_planets_system, orbit_moons_system, orbit_asteroids_system, animate_flying_dragons_system, play_dragon_animations_system),
-                        autopilot_input_system,
-                        autopilot_menu_button_system,
-                        autopilot_pathfinding_system,
-                        autopilot_flight_system,
-                        ship_flight_system,
-                        celestial_collision_system,
-                        pilot_freelook_system,
-                    )
-                        .chain(),
-                    update_cursor_system,
+                        orbit_planets_system,
+                        orbit_moons_system,
+                        orbit_asteroids_system,
+                        animate_flying_dragons_system,
+                        play_dragon_animations_system,
+                    ),
+                    autopilot_input_system,
+                    autopilot_menu_button_system,
+                    autopilot_pathfinding_system,
+                    autopilot_flight_system,
+                    ship_flight_system,
+                    celestial_collision_system,
+                    pilot_freelook_system,
                 )
-                    .run_if(in_state(AppState::InGame)),
-            );
+                    .chain(),
+                update_cursor_system,
+            )
+                .run_if(in_state(AppState::InGame)),
+        );
     }
 }
 
@@ -226,7 +232,9 @@ pub fn pilot_freelook_system(
 
     let dt = time.delta_secs();
 
-    let Ok(mut ship_transform) = ship_query.single_mut() else { return; };
+    let Ok(mut ship_transform) = ship_query.single_mut() else {
+        return;
+    };
 
     // When auto-pilot is active during transit, keep camera focused smoothly on target body
     if autopilot.active {
@@ -301,9 +309,12 @@ pub fn pilot_freelook_system(
         }
 
         let rot_decay = 1.0 - (-12.0 * dt).exp();
-        flight_state.angular_velocity.x = flight_state.angular_velocity.x.lerp(yaw_input, rot_decay);
-        flight_state.angular_velocity.y = flight_state.angular_velocity.y.lerp(pitch_input, rot_decay);
-        flight_state.angular_velocity.z = flight_state.angular_velocity.z.lerp(roll_input, rot_decay);
+        flight_state.angular_velocity.x =
+            flight_state.angular_velocity.x.lerp(yaw_input, rot_decay);
+        flight_state.angular_velocity.y =
+            flight_state.angular_velocity.y.lerp(pitch_input, rot_decay);
+        flight_state.angular_velocity.z =
+            flight_state.angular_velocity.z.lerp(roll_input, rot_decay);
 
         if flight_state.angular_velocity.x.abs() > 0.00001 {
             ship_transform.rotate_local_y(flight_state.angular_velocity.x);
@@ -319,14 +330,20 @@ pub fn pilot_freelook_system(
     // Dynamic 3rd person camera banking, sway & subtle warp screen shake
     let lean_yaw = -flight_state.angular_velocity.x * 0.15;
     let lean_pitch = -flight_state.angular_velocity.y * 0.15;
-    let lean_roll = -flight_state.angular_velocity.x * 0.25 - flight_state.angular_velocity.z * 0.20;
+    let lean_roll =
+        -flight_state.angular_velocity.x * 0.25 - flight_state.angular_velocity.z * 0.20;
 
     if let Some(mut cam_transform) = camera_query.iter_mut().next() {
         let base_pos = Vec3::new(0.0, 1.2, 4.0);
         let base_rot = Quat::from_rotation_x(-0.16);
         let dynamic_rot = Quat::from_euler(EulerRot::YXZ, lean_yaw, lean_pitch, lean_roll);
         let mut target_rot = base_rot * dynamic_rot;
-        let mut target_pos = base_pos + Vec3::new(-flight_state.angular_velocity.x * 3.0, flight_state.angular_velocity.y * 2.0, 0.0);
+        let mut target_pos = base_pos
+            + Vec3::new(
+                -flight_state.angular_velocity.x * 3.0,
+                flight_state.angular_velocity.y * 2.0,
+                0.0,
+            );
 
         // Subtle camera screen shake when FTL warp mode is active
         if flight_state.boost_mode {
@@ -336,7 +353,12 @@ pub fn pilot_freelook_system(
                 (t * 1.7).cos() * 0.030 + (t * 3.1).sin() * 0.015,
                 (t * 2.1).sin() * 0.025,
             );
-            let shake_rot = Quat::from_euler(EulerRot::YXZ, (t * 1.9).sin() * 0.005, (t * 2.3).cos() * 0.005, (t * 1.5).cos() * 0.007);
+            let shake_rot = Quat::from_euler(
+                EulerRot::YXZ,
+                (t * 1.9).sin() * 0.005,
+                (t * 2.3).cos() * 0.005,
+                (t * 1.5).cos() * 0.007,
+            );
             target_pos += shake_offset;
             target_rot *= shake_rot;
         }
@@ -358,7 +380,9 @@ pub fn ship_flight_system(
     sun_query: Query<&Sun>,
 ) {
     let dt = time.delta_secs();
-    let Ok(mut ship_transform) = ship_query.single_mut() else { return; };
+    let Ok(mut ship_transform) = ship_query.single_mut() else {
+        return;
+    };
 
     flight_state.previous_pos = flight_state.world_pos;
 
@@ -409,7 +433,9 @@ pub fn ship_flight_system(
             let accel_rate = 1.0 - (-2.5 * dt).exp();
             let forward = ship_transform.forward().as_vec3();
             let current_speed = flight_state.velocity.length();
-            let new_speed = current_speed.lerp(target_speed, accel_rate).max(STANDARD_MAX_SPEED);
+            let new_speed = current_speed
+                .lerp(target_speed, accel_rate)
+                .max(STANDARD_MAX_SPEED);
             flight_state.velocity = forward * new_speed;
         } else if flight_state.rapid_decel {
             let decel_rate = 1.0 - (-3.5 * dt).exp();
@@ -484,13 +510,9 @@ pub fn trigger_autopilot_destination(
     moon_query: &Query<&Moon>,
 ) {
     let mut target_pos = Vec3::ZERO;
-    if let Some((pos, _)) = get_celestial_target_info(
-        dest_key,
-        dest_name,
-        sun_query,
-        planet_query,
-        moon_query,
-    ) {
+    if let Some((pos, _)) =
+        get_celestial_target_info(dest_key, dest_name, sun_query, planet_query, moon_query)
+    {
         target_pos = pos;
     }
 
@@ -504,7 +526,11 @@ pub fn trigger_autopilot_destination(
         let mut closest_obstacle_dist = f32::MAX;
         let mut chosen_waypoint = None;
 
-        let sun_radius = sun_query.iter().next().map(|s| s.radius).unwrap_or(696340.0);
+        let sun_radius = sun_query
+            .iter()
+            .next()
+            .map(|s| s.radius)
+            .unwrap_or(696340.0);
 
         if dest_name != "Sun" && dest_key != 0 {
             let to_sun = -start_pos;
@@ -514,7 +540,8 @@ pub fn trigger_autopilot_destination(
                 let closest_pt = start_pos + line_dir * proj;
                 let clearance = closest_pt.length();
                 if clearance < min_clearance {
-                    let wp = compute_bypass_waypoint(Vec3::ZERO, closest_pt, min_clearance, line_dir);
+                    let wp =
+                        compute_bypass_waypoint(Vec3::ZERO, closest_pt, min_clearance, line_dir);
                     let d = start_pos.length();
                     if d < closest_obstacle_dist {
                         closest_obstacle_dist = d;
@@ -528,12 +555,18 @@ pub fn trigger_autopilot_destination(
             if planet.name != dest_name {
                 let to_planet = planet.world_pos - start_pos;
                 let proj = to_planet.dot(line_dir);
-                let min_clearance = (planet.radius * 2.8).max(compute_orbit_boundary(planet.radius) + 5000.0);
+                let min_clearance =
+                    (planet.radius * 2.8).max(compute_orbit_boundary(planet.radius) + 5000.0);
                 if proj > 100.0 && proj < dist - 1000.0 {
                     let closest_pt = start_pos + line_dir * proj;
                     let clearance = (closest_pt - planet.world_pos).length();
                     if clearance < min_clearance {
-                        let wp = compute_bypass_waypoint(planet.world_pos, closest_pt, min_clearance, line_dir);
+                        let wp = compute_bypass_waypoint(
+                            planet.world_pos,
+                            closest_pt,
+                            min_clearance,
+                            line_dir,
+                        );
                         let d = start_pos.distance(planet.world_pos);
                         if d < closest_obstacle_dist {
                             closest_obstacle_dist = d;
@@ -572,7 +605,11 @@ pub fn autopilot_input_system(
         menu_state.visible = !menu_state.visible;
         menu_state.input_buffer.clear();
         for (_, mut vis) in &mut query {
-            *vis = if menu_state.visible { Visibility::Inherited } else { Visibility::Hidden };
+            *vis = if menu_state.visible {
+                Visibility::Inherited
+            } else {
+                Visibility::Hidden
+            };
         }
         return;
     }
@@ -606,13 +643,26 @@ pub fn autopilot_input_system(
     }
 
     let digit_keys = [
-        (KeyCode::Digit0, '0'), (KeyCode::Digit1, '1'), (KeyCode::Digit2, '2'),
-        (KeyCode::Digit3, '3'), (KeyCode::Digit4, '4'), (KeyCode::Digit5, '5'),
-        (KeyCode::Digit6, '6'), (KeyCode::Digit7, '7'), (KeyCode::Digit8, '8'),
-        (KeyCode::Digit9, '9'), (KeyCode::Numpad0, '0'), (KeyCode::Numpad1, '1'),
-        (KeyCode::Numpad2, '2'), (KeyCode::Numpad3, '3'), (KeyCode::Numpad4, '4'),
-        (KeyCode::Numpad5, '5'), (KeyCode::Numpad6, '6'), (KeyCode::Numpad7, '7'),
-        (KeyCode::Numpad8, '8'), (KeyCode::Numpad9, '9'),
+        (KeyCode::Digit0, '0'),
+        (KeyCode::Digit1, '1'),
+        (KeyCode::Digit2, '2'),
+        (KeyCode::Digit3, '3'),
+        (KeyCode::Digit4, '4'),
+        (KeyCode::Digit5, '5'),
+        (KeyCode::Digit6, '6'),
+        (KeyCode::Digit7, '7'),
+        (KeyCode::Digit8, '8'),
+        (KeyCode::Digit9, '9'),
+        (KeyCode::Numpad0, '0'),
+        (KeyCode::Numpad1, '1'),
+        (KeyCode::Numpad2, '2'),
+        (KeyCode::Numpad3, '3'),
+        (KeyCode::Numpad4, '4'),
+        (KeyCode::Numpad5, '5'),
+        (KeyCode::Numpad6, '6'),
+        (KeyCode::Numpad7, '7'),
+        (KeyCode::Numpad8, '8'),
+        (KeyCode::Numpad9, '9'),
     ];
 
     for (key, ch) in digit_keys {
@@ -621,7 +671,12 @@ pub fn autopilot_input_system(
             menu_state.buffer_timer = 0.25;
 
             if let Ok(dest_key) = menu_state.input_buffer.parse::<usize>() {
-                if dest_key == 99 || (dest_key <= 17 && dest_key != 1) {
+                let is_prefix = AUTOPILOT_DESTINATIONS.iter().any(|d| {
+                    let k_str = d.key_num.to_string();
+                    k_str.starts_with(&menu_state.input_buffer) && k_str != menu_state.input_buffer
+                });
+
+                if !is_prefix {
                     if let Some(dest) = get_destination_by_key(dest_key) {
                         trigger_autopilot_destination(
                             dest.key_num,
@@ -648,7 +703,12 @@ pub fn autopilot_input_system(
 
 pub fn autopilot_menu_button_system(
     mut interaction_query: Query<
-        (&Interaction, &AutopilotMenuItemButton, &mut BackgroundColor, &mut BorderColor),
+        (
+            &Interaction,
+            &AutopilotMenuItemButton,
+            &mut BackgroundColor,
+            &mut BorderColor,
+        ),
         (Changed<Interaction>, With<Button>),
     >,
     mut menu_state: ResMut<AutopilotMenuState>,
@@ -713,7 +773,9 @@ pub fn autopilot_pathfinding_system(
         return;
     }
 
-    let Some(destination_idx) = autopilot.destination_index else { return; };
+    let Some(destination_idx) = autopilot.destination_index else {
+        return;
+    };
 
     let (final_target_pos, _, dest_name, parent_planet_idx) = match get_celestial_target_full_info(
         destination_idx,
@@ -747,7 +809,11 @@ pub fn autopilot_pathfinding_system(
     let mut closest_obstacle_dist = f32::MAX;
     let mut chosen_waypoint = None;
 
-    let sun_radius = sun_query.iter().next().map(|s| s.radius).unwrap_or(696340.0);
+    let sun_radius = sun_query
+        .iter()
+        .next()
+        .map(|s| s.radius)
+        .unwrap_or(696340.0);
 
     // 1. Check Sun
     if dest_name != "Sun" && destination_idx != 0 {
@@ -771,16 +837,25 @@ pub fn autopilot_pathfinding_system(
 
     // 2. Check Planets
     for planet in &planet_query {
-        if destination_idx != planet.index && dest_name != planet.name && Some(planet.index) != parent_planet_idx {
+        if destination_idx != planet.index
+            && dest_name != planet.name
+            && Some(planet.index) != parent_planet_idx
+        {
             let to_planet = planet.world_pos - start_pos;
             let proj = to_planet.dot(line_dir);
-            let min_clearance = (planet.radius * 2.8).max(compute_orbit_boundary(planet.radius) + 5000.0);
+            let min_clearance =
+                (planet.radius * 2.8).max(compute_orbit_boundary(planet.radius) + 5000.0);
 
             if proj > 100.0 && proj < total_dist - 1000.0 {
                 let closest_pt = start_pos + line_dir * proj;
                 let clearance = (closest_pt - planet.world_pos).length();
                 if clearance < min_clearance {
-                    let wp = compute_bypass_waypoint(planet.world_pos, closest_pt, min_clearance, line_dir);
+                    let wp = compute_bypass_waypoint(
+                        planet.world_pos,
+                        closest_pt,
+                        min_clearance,
+                        line_dir,
+                    );
                     let d = start_pos.distance(planet.world_pos);
                     if d < closest_obstacle_dist {
                         closest_obstacle_dist = d;
@@ -794,18 +869,26 @@ pub fn autopilot_pathfinding_system(
     // 3. Check Moons
     for moon in &moon_query {
         if dest_name != moon.name {
-            if destination_idx == moon.parent_index && start_pos.distance(final_target_pos) < 100_000.0 {
+            if destination_idx == moon.parent_index
+                && start_pos.distance(final_target_pos) < 100_000.0
+            {
                 continue;
             }
             let to_moon = moon.world_pos - start_pos;
             let proj = to_moon.dot(line_dir);
-            let min_clearance = (moon.radius * 2.8).max(compute_orbit_boundary(moon.radius) + 2000.0);
+            let min_clearance =
+                (moon.radius * 2.8).max(compute_orbit_boundary(moon.radius) + 2000.0);
 
             if proj > 100.0 && proj < total_dist - 1000.0 {
                 let closest_pt = start_pos + line_dir * proj;
                 let clearance = (closest_pt - moon.world_pos).length();
                 if clearance < min_clearance {
-                    let wp = compute_bypass_waypoint(moon.world_pos, closest_pt, min_clearance, line_dir);
+                    let wp = compute_bypass_waypoint(
+                        moon.world_pos,
+                        closest_pt,
+                        min_clearance,
+                        line_dir,
+                    );
                     let d = start_pos.distance(moon.world_pos);
                     if d < closest_obstacle_dist {
                         closest_obstacle_dist = d;
@@ -943,7 +1026,11 @@ pub fn autopilot_flight_system(
     // Smooth arrived state position holding following the planet's orbital position
     if autopilot.arrived {
         let offset = flight_state.world_pos - destination_pos;
-        let safe_dir = if offset.length() > 0.001 { offset.normalize() } else { Vec3::Z };
+        let safe_dir = if offset.length() > 0.001 {
+            offset.normalize()
+        } else {
+            Vec3::Z
+        };
         let target_world_pos = destination_pos + safe_dir * arrival_dist;
         let pos_lerp = 1.0 - (-15.0 * dt).exp();
         flight_state.world_pos = flight_state.world_pos.lerp(target_world_pos, pos_lerp);
@@ -977,7 +1064,11 @@ pub fn autopilot_flight_system(
     if rel_dist_to_arrival <= 50.0 {
         autopilot.arrived = true;
         let offset = flight_state.world_pos - destination_pos;
-        let safe_dir = if offset.length() > 0.001 { offset.normalize() } else { Vec3::Z };
+        let safe_dir = if offset.length() > 0.001 {
+            offset.normalize()
+        } else {
+            Vec3::Z
+        };
         flight_state.world_pos = destination_pos + safe_dir * arrival_dist;
         flight_state.velocity = destination_vel;
         flight_state.boost_mode = false;
@@ -1053,7 +1144,9 @@ pub fn celestial_collision_system(
     moon_query: Query<&Moon>,
     asteroid_query: Query<&Asteroid>,
 ) {
-    let Ok(mut ship_transform) = ship_query.single_mut() else { return; };
+    let Ok(mut ship_transform) = ship_query.single_mut() else {
+        return;
+    };
 
     let old_pos = flight_state.previous_pos;
     let new_pos = flight_state.world_pos;
@@ -1063,7 +1156,11 @@ pub fn celestial_collision_system(
     let dest_idx = autopilot.destination_index;
     let dest_name = autopilot.destination_name;
 
-    let mut check_collision = |body_pos: Vec3, body_radius: f32, body_vel: Vec3, is_target_destination: bool| -> bool {
+    let mut check_collision = |body_pos: Vec3,
+                               body_radius: f32,
+                               body_vel: Vec3,
+                               is_target_destination: bool|
+     -> bool {
         let arrival_dist = compute_orbit_boundary(body_radius);
         let check_radius = if is_ap_active && is_target_destination {
             arrival_dist
@@ -1102,7 +1199,10 @@ pub fn celestial_collision_system(
                     flight_state.velocity -= push_dir * radial_vel;
                 }
                 if autopilot.active {
-                    println!("COLLISION ABORT! body_pos={:?}, body_radius={}, dest_idx={:?}, dest_name={}", body_pos, body_radius, dest_idx, dest_name);
+                    println!(
+                        "COLLISION ABORT! body_pos={:?}, body_radius={}, dest_idx={:?}, dest_name={}",
+                        body_pos, body_radius, dest_idx, dest_name
+                    );
                     autopilot.reset_all();
                 }
             }
@@ -1124,14 +1224,18 @@ pub fn celestial_collision_system(
     };
 
     for sun in &sun_query {
-        let is_target = is_ap_active && (dest_name == "Sun" || (dest_name.is_empty() && dest_idx == Some(0)));
+        let is_target =
+            is_ap_active && (dest_name == "Sun" || (dest_name.is_empty() && dest_idx == Some(0)));
         if check_collision(Vec3::ZERO, sun.radius, Vec3::ZERO, is_target) {
             return;
         }
     }
 
     for planet in &planet_query {
-        let is_target = is_ap_active && (dest_name == planet.name || (dest_name.is_empty() && dest_idx == Some(planet.index)) || Some(planet.index) == parent_planet_idx);
+        let is_target = is_ap_active
+            && (dest_name == planet.name
+                || (dest_name.is_empty() && dest_idx == Some(planet.index))
+                || Some(planet.index) == parent_planet_idx);
         if check_collision(planet.world_pos, planet.radius, Vec3::ZERO, is_target) {
             return;
         }
@@ -1186,11 +1290,12 @@ pub fn orbit_moons_system(
             }
         }
 
-        moon.world_pos = parent_pos + Vec3::new(
-            moon.orbit_radius * moon.orbit_angle.cos(),
-            0.0,
-            moon.orbit_radius * moon.orbit_angle.sin(),
-        );
+        moon.world_pos = parent_pos
+            + Vec3::new(
+                moon.orbit_radius * moon.orbit_angle.cos(),
+                0.0,
+                moon.orbit_radius * moon.orbit_angle.sin(),
+            );
     }
 }
 
@@ -1227,7 +1332,9 @@ pub fn animate_flying_dragons_system(
         }
     }
 
-    let Some(aphora_pos) = aphora_pos else { return; };
+    let Some(aphora_pos) = aphora_pos else {
+        return;
+    };
     let dist_to_aphora = flight_state.world_pos.distance(aphora_pos);
 
     // CPU Optimization: If spaceship is far away from Aphora, hide dragons and skip transform math
@@ -1253,7 +1360,8 @@ pub fn animate_flying_dragons_system(
         let r = (dragon.orbit_radius + (t * 1.5 + dragon.phase_offset).sin() * 600.0).max(53_800.0);
         let base_x = r * dragon.angle.cos();
         let base_z = r * dragon.angle.sin();
-        let base_y = (t * 1.2 + dragon.phase_offset).sin() * 800.0 + (dragon.angle * 2.0).cos() * 500.0;
+        let base_y =
+            (t * 1.2 + dragon.phase_offset).sin() * 800.0 + (dragon.angle * 2.0).cos() * 500.0;
 
         let tilt_rot = Quat::from_rotation_z(dragon.tilt);
         let raw_pos = Vec3::new(base_x, base_y, base_z);
@@ -1630,11 +1738,17 @@ mod tests {
         assert!(!ap.is_engaged());
 
         ap.active = true;
-        assert_eq!(ap.mode(), crate::resources::FlightControlMode::AutopilotTransit);
+        assert_eq!(
+            ap.mode(),
+            crate::resources::FlightControlMode::AutopilotTransit
+        );
         assert!(ap.is_engaged());
 
         ap.arrived = true;
-        assert_eq!(ap.mode(), crate::resources::FlightControlMode::AutopilotArrived);
+        assert_eq!(
+            ap.mode(),
+            crate::resources::FlightControlMode::AutopilotArrived
+        );
 
         ap.reset_all();
         assert_eq!(ap.mode(), crate::resources::FlightControlMode::Manual);
@@ -1686,12 +1800,15 @@ mod tests {
         app.world_mut().spawn((Ship, Transform::default()));
 
         let mut schedule = Schedule::default();
-        schedule.add_systems((
-            orbit_planets_system,
-            autopilot_flight_system,
-            ship_flight_system,
-            celestial_collision_system,
-        ).chain());
+        schedule.add_systems(
+            (
+                orbit_planets_system,
+                autopilot_flight_system,
+                ship_flight_system,
+                celestial_collision_system,
+            )
+                .chain(),
+        );
 
         let mut arrived_at_mars = false;
         let mut min_distance_recorded = f32::MAX;
@@ -1735,7 +1852,10 @@ mod tests {
         app.init_resource::<AutoPilotState>();
         app.init_resource::<AutopilotMenuState>();
 
-        let menu_entity = app.world_mut().spawn((AutopilotMenuContainer, Visibility::Hidden)).id();
+        let menu_entity = app
+            .world_mut()
+            .spawn((AutopilotMenuContainer, Visibility::Hidden))
+            .id();
 
         let mut keyboard = ButtonInput::<KeyCode>::default();
         keyboard.press(KeyCode::KeyM);
@@ -1746,10 +1866,17 @@ mod tests {
         schedule.run(app.world_mut());
 
         let menu_state = app.world().resource::<AutopilotMenuState>();
-        assert!(menu_state.visible, "Pressing M should open the autopilot menu");
+        assert!(
+            menu_state.visible,
+            "Pressing M should open the autopilot menu"
+        );
 
         let vis = app.world().entity(menu_entity).get::<Visibility>().unwrap();
-        assert_eq!(*vis, Visibility::Inherited, "Menu container visibility should update to Inherited");
+        assert_eq!(
+            *vis,
+            Visibility::Inherited,
+            "Menu container visibility should update to Inherited"
+        );
 
         let mut keyboard_m_again = ButtonInput::<KeyCode>::default();
         keyboard_m_again.press(KeyCode::KeyM);
@@ -1757,7 +1884,10 @@ mod tests {
         schedule.run(app.world_mut());
 
         let menu_state_closed = app.world().resource::<AutopilotMenuState>();
-        assert!(!menu_state_closed.visible, "Pressing M again should close the autopilot menu");
+        assert!(
+            !menu_state_closed.visible,
+            "Pressing M again should close the autopilot menu"
+        );
     }
 
     #[test]
@@ -1786,7 +1916,10 @@ mod tests {
             world_pos: Vec3::ZERO,
         });
 
-        let menu_entity = app.world_mut().spawn((AutopilotMenuContainer, Visibility::Inherited)).id();
+        let menu_entity = app
+            .world_mut()
+            .spawn((AutopilotMenuContainer, Visibility::Inherited))
+            .id();
 
         let mut keyboard = ButtonInput::<KeyCode>::default();
         keyboard.press(KeyCode::Digit3);
@@ -1797,23 +1930,173 @@ mod tests {
         schedule.run(app.world_mut());
 
         let ap = app.world().resource::<AutoPilotState>();
-        assert!(ap.active, "Choosing a destination via numeric key should engage autopilot");
+        assert!(
+            ap.active,
+            "Choosing a destination via numeric key should engage autopilot"
+        );
         assert_eq!(ap.destination_name, "Earth");
 
         let updated_menu_state = app.world().resource::<AutopilotMenuState>();
-        assert!(!updated_menu_state.visible, "Choosing a destination must hide the menu");
+        assert!(
+            !updated_menu_state.visible,
+            "Choosing a destination must hide the menu"
+        );
 
         let vis = app.world().entity(menu_entity).get::<Visibility>().unwrap();
-        assert_eq!(*vis, Visibility::Hidden, "Menu container visibility should be Hidden");
+        assert_eq!(
+            *vis,
+            Visibility::Hidden,
+            "Menu container visibility should be Hidden"
+        );
     }
 
     #[test]
     fn test_aphora_key_99_autopilot_destination() {
         let dest = get_destination_by_key(99);
-        assert!(dest.is_some(), "Key 99 should exist in AUTOPILOT_DESTINATIONS");
+        assert!(
+            dest.is_some(),
+            "Key 99 should exist in AUTOPILOT_DESTINATIONS"
+        );
         let dest = dest.unwrap();
         assert_eq!(dest.name, "Aphora");
         assert_eq!(dest.dest_type, CelestialDestinationType::Planet(99));
+    }
+
+    #[test]
+    fn test_double_digit_entry_99_aphora_key_sequence() {
+        let mut app = App::new();
+        app.add_plugins(bevy::input::InputPlugin);
+        app.init_resource::<Time>();
+        app.init_resource::<ButtonInput<KeyCode>>();
+        app.init_resource::<FlightState>();
+        app.init_resource::<AutoPilotState>();
+
+        let menu_state = AutopilotMenuState {
+            visible: true,
+            ..Default::default()
+        };
+        app.insert_resource(menu_state);
+
+        app.world_mut().spawn(Planet {
+            index: 99,
+            name: "Aphora",
+            radius: 8000.0,
+            orbit_radius: 6_000_000_000.0,
+            orbit_speed: 0.001,
+            rotation_speed: 0.01,
+            orbit_angle: 0.0,
+            world_pos: Vec3::ZERO,
+        });
+
+        let menu_entity = app
+            .world_mut()
+            .spawn((AutopilotMenuContainer, Visibility::Inherited))
+            .id();
+        let mut schedule = Schedule::default();
+        schedule.add_systems(autopilot_input_system);
+
+        // First keypress '9'
+        let mut keyboard1 = ButtonInput::<KeyCode>::default();
+        keyboard1.press(KeyCode::Digit9);
+        app.insert_resource(keyboard1);
+        schedule.run(app.world_mut());
+
+        // On first '9', autopilot should NOT trigger yet because '9' is a prefix of '99'
+        let ap_step1 = app.world().resource::<AutoPilotState>();
+        assert!(
+            !ap_step1.active,
+            "First '9' press should not engage autopilot because 99 exists"
+        );
+        let menu_step1 = app.world().resource::<AutopilotMenuState>();
+        assert_eq!(menu_step1.input_buffer, "9");
+
+        // Second keypress '9'
+        let mut keyboard2 = ButtonInput::<KeyCode>::default();
+        keyboard2.press(KeyCode::Digit9);
+        app.insert_resource(keyboard2);
+        schedule.run(app.world_mut());
+
+        // On second '9', buffer becomes '99', which matches Aphora and is not a prefix of anything else
+        let ap_step2 = app.world().resource::<AutoPilotState>();
+        assert!(
+            ap_step2.active,
+            "Pressing '99' must engage autopilot for Aphora"
+        );
+        assert_eq!(ap_step2.destination_name, "Aphora");
+
+        let updated_menu_state = app.world().resource::<AutopilotMenuState>();
+        assert!(
+            !updated_menu_state.visible,
+            "Choosing Aphora must hide the menu"
+        );
+
+        let vis = app.world().entity(menu_entity).get::<Visibility>().unwrap();
+        assert_eq!(
+            *vis,
+            Visibility::Hidden,
+            "Menu container visibility should be Hidden"
+        );
+    }
+
+    #[test]
+    fn test_single_digit_9_europa_buffer_timer_expiry() {
+        let mut app = App::new();
+        app.add_plugins(bevy::input::InputPlugin);
+        app.init_resource::<Time>();
+        app.init_resource::<ButtonInput<KeyCode>>();
+        app.init_resource::<FlightState>();
+        app.init_resource::<AutoPilotState>();
+
+        let menu_state = AutopilotMenuState {
+            visible: true,
+            ..Default::default()
+        };
+        app.insert_resource(menu_state);
+
+        app.world_mut().spawn(Moon {
+            name: "Europa",
+            parent_index: 5,
+            radius: 1560.8,
+            orbit_radius: 670_900.0,
+            orbit_speed: 0.05,
+            orbit_angle: 0.0,
+            rotation_speed: 0.01,
+            world_pos: Vec3::ZERO,
+        });
+
+        app.world_mut()
+            .spawn((AutopilotMenuContainer, Visibility::Inherited));
+        let mut schedule = Schedule::default();
+        schedule.add_systems(autopilot_input_system);
+
+        // Press '9' once
+        let mut keyboard = ButtonInput::<KeyCode>::default();
+        keyboard.press(KeyCode::Digit9);
+        app.insert_resource(keyboard);
+        schedule.run(app.world_mut());
+
+        // Autopilot not active yet
+        let ap1 = app.world().resource::<AutoPilotState>();
+        assert!(
+            !ap1.active,
+            "Autopilot shouldn't activate immediately on single '9'"
+        );
+
+        // Advance time by 0.3s so buffer_timer (0.25s) expires
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(std::time::Duration::from_millis(300));
+
+        // Run schedule again with no new keypresses
+        app.insert_resource(ButtonInput::<KeyCode>::default());
+        schedule.run(app.world_mut());
+
+        let ap2 = app.world().resource::<AutoPilotState>();
+        assert!(
+            ap2.active,
+            "Autopilot should engage for Europa (9) after timer expires"
+        );
+        assert_eq!(ap2.destination_name, "Europa");
     }
 
     #[test]
@@ -1834,7 +2117,10 @@ mod tests {
     #[test]
     fn test_saturn_key_10_autopilot_destination_resolves_to_saturn_not_ceres() {
         let dest = get_destination_by_key(10);
-        assert!(dest.is_some(), "Key 10 should exist in AUTOPILOT_DESTINATIONS");
+        assert!(
+            dest.is_some(),
+            "Key 10 should exist in AUTOPILOT_DESTINATIONS"
+        );
         let dest = dest.unwrap();
         assert_eq!(dest.name, "Saturn");
 
@@ -1877,7 +2163,11 @@ mod tests {
             assert!(target.is_some(), "Target info should be found for Saturn");
             let (pos, radius, name, idx) = target.unwrap();
             assert_eq!(name, "Saturn", "Target name should be Saturn, not Ceres");
-            assert_eq!(pos, Vec3::new(5000.0, 0.0, 0.0), "Target pos should match Saturn pos");
+            assert_eq!(
+                pos,
+                Vec3::new(5000.0, 0.0, 0.0),
+                "Target pos should match Saturn pos"
+            );
             assert_eq!(radius, 58232.0);
             assert_eq!(idx, Some(6));
         }
@@ -1937,7 +2227,8 @@ mod tests {
         app.init_resource::<Time>();
         app.init_resource::<ButtonInput<KeyCode>>();
 
-        let ship_transform = Transform::from_rotation(Quat::from_rotation_y(std::f32::consts::FRAC_PI_2)); // Facing +X
+        let ship_transform =
+            Transform::from_rotation(Quat::from_rotation_y(std::f32::consts::FRAC_PI_2)); // Facing +X
         app.world_mut().spawn((Ship, ship_transform));
         app.init_resource::<FlightState>();
 
@@ -1995,7 +2286,7 @@ mod tests {
     fn test_pitch_yaw_leveling_irrespective_of_orientation() {
         let dir_to_target = Vec3::new(1.0, 0.5, -1.0).normalize();
         let rot = rotation_looking_to(dir_to_target);
-        
+
         let (_yaw, _pitch, roll) = rot.to_euler(EulerRot::YXZ);
         assert!(
             roll.abs() < 0.001,
@@ -2105,7 +2396,8 @@ mod tests {
         assert!(
             c_150m > c_50m && c_150m < 250.0,
             "Warp cap for 150M km should scale higher than 50M km phase (found {}c vs {}c)",
-            c_150m, c_50m
+            c_150m,
+            c_50m
         );
 
         // Far destinations (>= 1B km) engage maximum 500x c phase
@@ -2122,4 +2414,3 @@ mod tests {
         );
     }
 }
-

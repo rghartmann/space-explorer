@@ -2,10 +2,11 @@ use bevy::ecs::message::MessageWriter;
 use bevy::prelude::*;
 use bevy::transform::TransformSystems;
 
-use crate::components::{
-    AutoPilotHudText, AutopilotWarningBanner, CelestialDestinationType, CelestialLabel, Moon, PilotCamera, Planet, Sun,
-};
 use crate::components::AU;
+use crate::components::{
+    AutoPilotHudText, AutopilotWarningBanner, CelestialDestinationType, CelestialLabel, Moon,
+    PilotCamera, Planet, Sun,
+};
 use crate::flight::SPEED_OF_LIGHT;
 use crate::resources::{AppState, AutoPilotState, FlightControlMode, FlightState};
 
@@ -16,7 +17,7 @@ impl Plugin for HudPlugin {
         app.add_systems(
             Update,
             (update_hud_system, exit_on_esc)
-                .run_if(in_state(AppState::InGame).or_else(in_state(AppState::Loading))),
+                .run_if(in_state(AppState::InGame).or_else(in_state(AppState::MainMenu))),
         )
         .add_systems(
             PostUpdate,
@@ -72,7 +73,10 @@ pub fn update_hud_system(
     planet_query: Query<&Planet>,
     moon_query: Query<&Moon>,
     mut text_query: Query<&mut Text, With<AutoPilotHudText>>,
-    mut banner_query: Query<(&mut Visibility, &Children), (With<AutopilotWarningBanner>, Without<AutoPilotHudText>)>,
+    mut banner_query: Query<
+        (&mut Visibility, &Children),
+        (With<AutopilotWarningBanner>, Without<AutoPilotHudText>),
+    >,
     mut banner_text_query: Query<&mut Text, Without<AutoPilotHudText>>,
 ) {
     let speed = flight_state.velocity.length();
@@ -88,9 +92,15 @@ pub fn update_hud_system(
                 if let Ok(mut text) = banner_text_query.get_mut(child) {
                     if child_idx == 0 {
                         if autopilot.arrived {
-                            **text = format!("[!] ARRIVED AT {} - FOLLOWING PLANET [!]", dest_name_upper);
+                            **text = format!(
+                                "[!] ARRIVED AT {} - FOLLOWING PLANET [!]",
+                                dest_name_upper
+                            );
                         } else {
-                            **text = format!("[!] AUTOPILOT ENGAGED - TRANSIT TO {} [!]", dest_name_upper);
+                            **text = format!(
+                                "[!] AUTOPILOT ENGAGED - TRANSIT TO {} [!]",
+                                dest_name_upper
+                            );
                         }
                     } else if child_idx == 1 {
                         if autopilot.arrived {
@@ -108,7 +118,11 @@ pub fn update_hud_system(
     }
 
     let speed_str = if flight_state.boost_mode {
-        format!("{:.0} km/s ({:.2}x c - FTL WARP BOOST ACTIVE)", speed, speed / speed_of_light)
+        format!(
+            "{:.0} km/s ({:.2}x c - FTL WARP BOOST ACTIVE)",
+            speed,
+            speed / speed_of_light
+        )
     } else if flight_state.rapid_decel {
         format!("{:.0} km/s (RAPID BRAKING)", speed)
     } else if speed > speed_of_light {
@@ -138,7 +152,8 @@ pub fn update_hud_system(
                     dest_world_pos = Some(pos);
                 }
 
-                let dist_km = dest_world_pos.map(|dest_pos| flight_state.world_pos.distance(dest_pos));
+                let dist_km =
+                    dest_world_pos.map(|dest_pos| flight_state.world_pos.distance(dest_pos));
                 if let Some(dist) = dist_km {
                     dist_str = format_dual_space_distance(dist);
                 }
@@ -155,9 +170,17 @@ pub fn update_hud_system(
                         } else if eta_secs < 3600.0 {
                             format!("{}m {:.0}s", (eta_secs / 60.0) as u32, eta_secs % 60.0)
                         } else if eta_secs < 86400.0 {
-                            format!("{}h {}m", (eta_secs / 3600.0) as u32, ((eta_secs % 3600.0) / 60.0) as u32)
+                            format!(
+                                "{}h {}m",
+                                (eta_secs / 3600.0) as u32,
+                                ((eta_secs % 3600.0) / 60.0) as u32
+                            )
                         } else if eta_secs < 86400.0 * 999.0 {
-                            format!("{}d {}h", (eta_secs / 86400.0) as u32, ((eta_secs % 86400.0) / 3600.0) as u32)
+                            format!(
+                                "{}d {}h",
+                                (eta_secs / 86400.0) as u32,
+                                ((eta_secs % 86400.0) / 3600.0) as u32
+                            )
                         } else {
                             ">999d".to_string()
                         }
@@ -210,12 +233,22 @@ pub fn update_celestial_labels_system(
     sun_query: Query<(&Sun, &Transform)>,
     planet_query: Query<(&Planet, &Transform)>,
     moon_query: Query<(&Moon, &Transform)>,
-    mut label_query: Query<(Entity, &CelestialLabel, &mut Node, &mut Visibility, &Children)>,
+    mut label_query: Query<(
+        Entity,
+        &CelestialLabel,
+        &mut Node,
+        &mut Visibility,
+        &Children,
+    )>,
     mut text_query: Query<&mut Text>,
     window_query: Query<&Window>,
 ) {
-    let Ok((camera, cam_global_transform)) = camera_query.single() else { return; };
-    let Ok(window) = window_query.single() else { return; };
+    let Ok((camera, cam_global_transform)) = camera_query.single() else {
+        return;
+    };
+    let Ok(window) = window_query.single() else {
+        return;
+    };
 
     let win_w = window.width();
     let win_h = window.height();
@@ -234,7 +267,9 @@ pub fn update_celestial_labels_system(
     for (entity, label, _node, _vis, children) in &label_query {
         let (body_world_pos, rendered_transform_pos) = match label.destination_type {
             CelestialDestinationType::Sun => {
-                let Ok((_sun, transform)) = sun_query.single() else { continue; };
+                let Ok((_sun, transform)) = sun_query.single() else {
+                    continue;
+                };
                 (Vec3::ZERO, transform.translation)
             }
             CelestialDestinationType::Planet(idx) => {
@@ -245,7 +280,9 @@ pub fn update_celestial_labels_system(
                         break;
                     }
                 }
-                let Some(data) = found else { continue; };
+                let Some(data) = found else {
+                    continue;
+                };
                 data
             }
             CelestialDestinationType::Moon(mname) => {
@@ -256,14 +293,18 @@ pub fn update_celestial_labels_system(
                         break;
                     }
                 }
-                let Some(data) = found else { continue; };
+                let Some(data) = found else {
+                    continue;
+                };
                 data
             }
         };
 
         let real_dist = flight_state.world_pos.distance(body_world_pos);
 
-        if let Ok(viewport_pos) = camera.world_to_viewport(cam_global_transform, rendered_transform_pos) {
+        if let Ok(viewport_pos) =
+            camera.world_to_viewport(cam_global_transform, rendered_transform_pos)
+        {
             let margin = 20.0;
             if viewport_pos.x >= margin
                 && viewport_pos.y >= margin
@@ -272,7 +313,12 @@ pub fn update_celestial_labels_system(
             {
                 let dist_str = format_dual_space_distance_compact(real_dist);
 
-                let text_content = format!("{}{} {}", label.key_prefix, label.name.to_uppercase(), dist_str);
+                let text_content = format!(
+                    "{}{} {}",
+                    label.key_prefix,
+                    label.name.to_uppercase(),
+                    dist_str
+                );
 
                 for child in children.iter() {
                     if let Ok(mut text) = text_query.get_mut(child) {
@@ -295,7 +341,11 @@ pub fn update_celestial_labels_system(
     }
 
     // 2. Sort visible labels by distance (closer bodies get priority default placement)
-    visible_labels.sort_by(|a, b| a.real_dist.partial_cmp(&b.real_dist).unwrap_or(std::cmp::Ordering::Equal));
+    visible_labels.sort_by(|a, b| {
+        a.real_dist
+            .partial_cmp(&b.real_dist)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
 
     // 3. Prevent overlaps using AABB collision avoidance
     struct LabelRect {
@@ -318,10 +368,16 @@ pub fn update_celestial_labels_system(
     let mut placed_rects: Vec<LabelRect> = Vec::with_capacity(22);
     placed_rects.push(
         // Top HUD banner area obstacle (reduced height)
-        LabelRect { x: 10.0, y: 10.0, w: 780.0, h: 55.0 },
+        LabelRect {
+            x: 10.0,
+            y: 10.0,
+            w: 780.0,
+            h: 55.0,
+        },
     );
 
-    let mut resolved_positions: std::collections::HashMap<Entity, Vec2> = std::collections::HashMap::with_capacity(20);
+    let mut resolved_positions: std::collections::HashMap<Entity, Vec2> =
+        std::collections::HashMap::with_capacity(20);
 
     for label_data in &visible_labels {
         let vx = label_data.viewport_pos.x;
@@ -363,7 +419,12 @@ pub fn update_celestial_labels_system(
                 let dy_up = -35.0 - (step as f32 * 24.0);
                 let ly_up = (vy + dy_up).clamp(90.0, win_h - h - 12.0);
                 let lx_right = (vx + 45.0).clamp(12.0, win_w - w - 12.0);
-                let rect_up = LabelRect { x: lx_right, y: ly_up, w, h };
+                let rect_up = LabelRect {
+                    x: lx_right,
+                    y: ly_up,
+                    w,
+                    h,
+                };
 
                 if !placed_rects.iter().any(|r| r.intersects(&rect_up)) {
                     chosen_x = lx_right;
@@ -373,7 +434,12 @@ pub fn update_celestial_labels_system(
 
                 let dy_down = 15.0 + (step as f32 * 24.0);
                 let ly_down = (vy + dy_down).clamp(90.0, win_h - h - 12.0);
-                let rect_down = LabelRect { x: lx_right, y: ly_down, w, h };
+                let rect_down = LabelRect {
+                    x: lx_right,
+                    y: ly_down,
+                    w,
+                    h,
+                };
 
                 if !placed_rects.iter().any(|r| r.intersects(&rect_down)) {
                     chosen_x = lx_right;
@@ -382,7 +448,12 @@ pub fn update_celestial_labels_system(
                 }
 
                 let lx_left = (vx - (w + 15.0)).clamp(12.0, win_w - w - 12.0);
-                let rect_left_up = LabelRect { x: lx_left, y: ly_up, w, h };
+                let rect_left_up = LabelRect {
+                    x: lx_left,
+                    y: ly_up,
+                    w,
+                    h,
+                };
 
                 if !placed_rects.iter().any(|r| r.intersects(&rect_left_up)) {
                     chosen_x = lx_left;
@@ -424,20 +495,38 @@ mod tests {
     fn test_format_dual_space_distance() {
         let earth_sun_dist = 149_597_870.7; // 1.00 AU
         let formatted = format_dual_space_distance(earth_sun_dist);
-        assert!(formatted.contains("1.00 AU"), "Formatted distance should contain '1.00 AU' (got '{formatted}')");
-        assert!(formatted.contains("149.6M km"), "Formatted distance should contain '(149.6M km)' (got '{formatted}')");
+        assert!(
+            formatted.contains("1.00 AU"),
+            "Formatted distance should contain '1.00 AU' (got '{formatted}')"
+        );
+        assert!(
+            formatted.contains("149.6M km"),
+            "Formatted distance should contain '(149.6M km)' (got '{formatted}')"
+        );
 
         let near_dist = 384_400.0; // Moon orbit distance
         let formatted_near = format_dual_space_distance(near_dist);
-        assert!(formatted_near.contains("AU"), "Formatted distance should contain AU (got '{formatted_near}')");
-        assert!(formatted_near.contains("384400 km"), "Formatted distance should contain '384400 km' (got '{formatted_near}')");
+        assert!(
+            formatted_near.contains("AU"),
+            "Formatted distance should contain AU (got '{formatted_near}')"
+        );
+        assert!(
+            formatted_near.contains("384400 km"),
+            "Formatted distance should contain '384400 km' (got '{formatted_near}')"
+        );
     }
 
     #[test]
     fn test_format_dual_space_distance_compact() {
         let earth_sun_dist = 149_597_870.7;
         let compact = format_dual_space_distance_compact(earth_sun_dist);
-        assert!(compact.contains("1.00AU"), "Compact distance should contain '1.00AU' (got '{compact}')");
-        assert!(compact.contains("150M km"), "Compact distance should contain '150M km' (got '{compact}')");
+        assert!(
+            compact.contains("1.00AU"),
+            "Compact distance should contain '1.00AU' (got '{compact}')"
+        );
+        assert!(
+            compact.contains("150M km"),
+            "Compact distance should contain '150M km' (got '{compact}')"
+        );
     }
 }

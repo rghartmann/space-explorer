@@ -38,7 +38,6 @@ impl PseudoRng {
     fn gen_bool(&mut self, p: f32) -> bool {
         self.gen_range(0.0..1.0) < p
     }
-
 }
 
 #[derive(Resource)]
@@ -50,7 +49,6 @@ pub struct ParticleAssets {
     pub core_mat: Handle<StandardMaterial>,
     pub boost_ring_mat: Handle<StandardMaterial>,
 }
-
 
 pub fn setup_particle_assets(
     mut commands: Commands,
@@ -95,8 +93,6 @@ pub fn setup_particle_assets(
         ..default()
     });
 
-
-
     commands.insert_resource(ParticleAssets {
         sphere_mesh,
         ring_mesh,
@@ -107,10 +103,7 @@ pub fn setup_particle_assets(
     });
 }
 
-pub fn spawn_thruster_emitters(
-    commands: &mut Commands,
-    ship_entity: Entity,
-) {
+pub fn spawn_thruster_emitters(commands: &mut Commands, ship_entity: Entity) {
     // Twin rear engine nozzles + central boost core offset precisely aligned with 0.14 scaled spaceship GLTF exhaust ports
     // Nose points -Z, back of ship is +Z
     let left_offset = Vec3::new(-0.144, 0.025, 0.75);
@@ -200,7 +193,6 @@ pub fn spawn_thruster_emitters(
     commands.entity(ship_entity).add_child(center_emitter);
 }
 
-
 #[allow(clippy::too_many_arguments)]
 pub fn thruster_particle_system(
     mut commands: Commands,
@@ -213,8 +205,12 @@ pub fn thruster_particle_system(
     emitter_query: Query<(&ThrusterEmitter, &Transform)>,
     mut light_query: Query<(&ThrusterLight, &mut PointLight)>,
 ) {
-    let Some(assets) = particle_assets else { return; };
-    let Ok(ship_entity) = ship_query.single() else { return; };
+    let Some(assets) = particle_assets else {
+        return;
+    };
+    let Ok(ship_entity) = ship_query.single() else {
+        return;
+    };
 
     let dt = time.delta_secs();
     let is_boosting = flight_state.boost_mode;
@@ -237,8 +233,15 @@ pub fn thruster_particle_system(
     for (light_tag, mut light) in &mut light_query {
         if is_boosting {
             light.color = Color::srgb(0.95, 0.3, 1.0);
-            let target_intensity = if light_tag.emitter_type == EmitterType::CenterBoost { 1_800.0 } else { 1_000.0 };
-            light.intensity = light.intensity.lerp(target_intensity * (0.5 + 0.5 * boost_factor), (15.0 * dt).min(1.0));
+            let target_intensity = if light_tag.emitter_type == EmitterType::CenterBoost {
+                1_800.0
+            } else {
+                1_000.0
+            };
+            light.intensity = light.intensity.lerp(
+                target_intensity * (0.5 + 0.5 * boost_factor),
+                (15.0 * dt).min(1.0),
+            );
             light.range = 8.0;
         } else if is_moving || is_accelerating {
             if light_tag.emitter_type == EmitterType::CenterBoost {
@@ -254,7 +257,6 @@ pub fn thruster_particle_system(
         }
     }
 
-
     let seed = (time.elapsed_secs_f64() * 100000.0) as u32;
     let mut rng = PseudoRng::new(seed);
 
@@ -268,7 +270,11 @@ pub fn thruster_particle_system(
 
         // Particles per frame per emitter nozzle
         let spawn_count = if is_boosting {
-            if emitter.emitter_type == EmitterType::CenterBoost { 3 } else { 2 }
+            if emitter.emitter_type == EmitterType::CenterBoost {
+                3
+            } else {
+                2
+            }
         } else {
             1
         };
@@ -281,7 +287,15 @@ pub fn thruster_particle_system(
             );
             let spawn_pos = origin_pos + offset_jitter;
 
-            let (mesh_handle, mat_handle, particle_speed, lifetime, initial_scale, target_scale, is_ring) = if is_boosting {
+            let (
+                mesh_handle,
+                mat_handle,
+                particle_speed,
+                lifetime,
+                initial_scale,
+                target_scale,
+                is_ring,
+            ) = if is_boosting {
                 let is_core = rng.gen_bool(0.3);
                 let is_ring = rng.gen_bool(0.15);
 
@@ -345,14 +359,17 @@ pub fn thruster_particle_system(
 
             let spread_x = rng.gen_range(-0.15..0.15);
             let spread_y = rng.gen_range(-0.15..0.15);
-            let local_vel = Vec3::new(spread_x * particle_speed, spread_y * particle_speed, particle_speed);
+            let local_vel = Vec3::new(
+                spread_x * particle_speed,
+                spread_y * particle_speed,
+                particle_speed,
+            );
 
             let particle_entity = commands
                 .spawn((
                     Mesh3d(mesh_handle),
                     MeshMaterial3d(mat_handle),
-                    Transform::from_translation(spawn_pos)
-                        .with_scale(Vec3::splat(initial_scale)),
+                    Transform::from_translation(spawn_pos).with_scale(Vec3::splat(initial_scale)),
                     ThrusterParticle {
                         velocity: local_vel,
                         lifetime: 0.0,
@@ -390,7 +407,8 @@ pub fn update_thruster_particles_system(
         transform.translation += particle.velocity * dt;
 
         // Scale interpolation (rings expand, plasma shrinks)
-        let current_scale = particle.initial_scale + (particle.target_scale - particle.initial_scale) * progress;
+        let current_scale =
+            particle.initial_scale + (particle.target_scale - particle.initial_scale) * progress;
 
         if particle.is_ring {
             // FTL Shockwave rings expand horizontally/vertically while retaining thin profile

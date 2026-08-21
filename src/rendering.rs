@@ -2,22 +2,93 @@ use bevy::prelude::*;
 use bevy::transform::TransformSystems;
 
 use crate::components::{
-    Asteroid, Moon, PilotCamera, Planet, PlanetAreaLight, Ship, SkyboxSphere, SpaceDust, Starfield, Sun,
-    SunAnimation, SunDirectionalLight,
+    Asteroid, Moon, PilotCamera, Planet, PlanetAreaLight, Ship, SkyboxSphere, SpaceDust, Starfield,
+    Sun, SunAnimation, SunDirectionalLight,
 };
 use crate::resources::{AppState, FlightState};
 
-type NonRenderObjectFilter = (Without<Ship>, Without<PilotCamera>, Without<PlanetAreaLight>);
+type NonRenderObjectFilter = (
+    Without<Ship>,
+    Without<PilotCamera>,
+    Without<PlanetAreaLight>,
+);
 type AreaLightFilter = (Without<Planet>, Without<PlanetAreaLight>);
-type SunLightFilter = (With<SunDirectionalLight>, Without<Ship>, Without<PilotCamera>);
+type SunLightFilter = (
+    With<SunDirectionalLight>,
+    Without<Ship>,
+    Without<PilotCamera>,
+);
 
-type SunRenderQueryFilter = (With<Sun>, Without<Planet>, Without<Moon>, Without<Asteroid>, Without<SpaceDust>, Without<Starfield>, Without<SkyboxSphere>, NonRenderObjectFilter);
-type PlanetRenderQueryFilter = (With<Planet>, Without<Sun>, Without<Moon>, Without<Asteroid>, Without<SpaceDust>, Without<Starfield>, Without<SkyboxSphere>, NonRenderObjectFilter);
-type MoonRenderQueryFilter = (With<Moon>, Without<Sun>, Without<Planet>, Without<Asteroid>, Without<SpaceDust>, Without<Starfield>, Without<SkyboxSphere>, NonRenderObjectFilter);
-type AsteroidRenderQueryFilter = (With<Asteroid>, Without<Sun>, Without<Planet>, Without<Moon>, Without<SpaceDust>, Without<Starfield>, Without<SkyboxSphere>, NonRenderObjectFilter);
-type DustRenderQueryFilter = (With<SpaceDust>, Without<Sun>, Without<Planet>, Without<Moon>, Without<Asteroid>, Without<Starfield>, Without<SkyboxSphere>, NonRenderObjectFilter);
-type StarRenderQueryFilter = (With<Starfield>, Without<Sun>, Without<Planet>, Without<Moon>, Without<Asteroid>, Without<SpaceDust>, Without<SkyboxSphere>, NonRenderObjectFilter);
-type SkyboxRenderQueryFilter = (With<SkyboxSphere>, Without<Sun>, Without<Planet>, Without<Moon>, Without<Asteroid>, Without<SpaceDust>, Without<Starfield>, NonRenderObjectFilter);
+type SunRenderQueryFilter = (
+    With<Sun>,
+    Without<Planet>,
+    Without<Moon>,
+    Without<Asteroid>,
+    Without<SpaceDust>,
+    Without<Starfield>,
+    Without<SkyboxSphere>,
+    NonRenderObjectFilter,
+);
+type PlanetRenderQueryFilter = (
+    With<Planet>,
+    Without<Sun>,
+    Without<Moon>,
+    Without<Asteroid>,
+    Without<SpaceDust>,
+    Without<Starfield>,
+    Without<SkyboxSphere>,
+    NonRenderObjectFilter,
+);
+type MoonRenderQueryFilter = (
+    With<Moon>,
+    Without<Sun>,
+    Without<Planet>,
+    Without<Asteroid>,
+    Without<SpaceDust>,
+    Without<Starfield>,
+    Without<SkyboxSphere>,
+    NonRenderObjectFilter,
+);
+type AsteroidRenderQueryFilter = (
+    With<Asteroid>,
+    Without<Sun>,
+    Without<Planet>,
+    Without<Moon>,
+    Without<SpaceDust>,
+    Without<Starfield>,
+    Without<SkyboxSphere>,
+    NonRenderObjectFilter,
+);
+type DustRenderQueryFilter = (
+    With<SpaceDust>,
+    Without<Sun>,
+    Without<Planet>,
+    Without<Moon>,
+    Without<Asteroid>,
+    Without<Starfield>,
+    Without<SkyboxSphere>,
+    NonRenderObjectFilter,
+);
+type StarRenderQueryFilter = (
+    With<Starfield>,
+    Without<Sun>,
+    Without<Planet>,
+    Without<Moon>,
+    Without<Asteroid>,
+    Without<SpaceDust>,
+    Without<SkyboxSphere>,
+    NonRenderObjectFilter,
+);
+type SkyboxRenderQueryFilter = (
+    With<SkyboxSphere>,
+    Without<Sun>,
+    Without<Planet>,
+    Without<Moon>,
+    Without<Asteroid>,
+    Without<SpaceDust>,
+    Without<Starfield>,
+    NonRenderObjectFilter,
+);
 
 pub struct RenderingPlugin;
 
@@ -80,13 +151,20 @@ pub fn logarithmic_distance_render_system(
     mut sun_query: Query<(&Sun, &mut Transform, &mut Visibility), SunRenderQueryFilter>,
     mut planet_query: Query<(&Planet, &mut Transform, &mut Visibility), PlanetRenderQueryFilter>,
     mut moon_query: Query<(&Moon, &mut Transform, &mut Visibility), MoonRenderQueryFilter>,
-    mut asteroid_query: Query<(&Asteroid, &mut Transform, &mut Visibility), AsteroidRenderQueryFilter>,
+    mut asteroid_query: Query<
+        (&Asteroid, &mut Transform, &mut Visibility),
+        AsteroidRenderQueryFilter,
+    >,
     mut dust_query: Query<(&SpaceDust, &mut Transform, &mut Visibility), DustRenderQueryFilter>,
     mut star_query: Query<(&Starfield, &mut Transform, &mut Visibility), StarRenderQueryFilter>,
     mut skybox_query: Query<&mut Transform, SkyboxRenderQueryFilter>,
 ) {
-    let Ok(ship_transform) = ship_query.single() else { return; };
-    let Ok(cam_transform) = camera_query.single() else { return; };
+    let Ok(ship_transform) = ship_query.single() else {
+        return;
+    };
+    let Ok(cam_transform) = camera_query.single() else {
+        return;
+    };
 
     let cam_pos = flight_state.world_pos + ship_transform.rotation * cam_transform.translation;
 
@@ -100,7 +178,8 @@ pub fn logarithmic_distance_render_system(
 
     // Render Planets
     for (planet, mut transform, mut vis) in &mut planet_query {
-        let (pos, scale, v) = compute_logarithmic_transform(planet.world_pos, cam_pos, planet.radius, 0.015);
+        let (pos, scale, v) =
+            compute_logarithmic_transform(planet.world_pos, cam_pos, planet.radius, 0.015);
         transform.translation = pos;
         transform.scale = scale;
         *vis = v;
@@ -108,7 +187,8 @@ pub fn logarithmic_distance_render_system(
 
     // Render Moons
     for (moon, mut transform, mut vis) in &mut moon_query {
-        let (pos, scale, v) = compute_logarithmic_transform(moon.world_pos, cam_pos, moon.radius, 0.012);
+        let (pos, scale, v) =
+            compute_logarithmic_transform(moon.world_pos, cam_pos, moon.radius, 0.012);
         transform.translation = pos;
         transform.scale = scale;
         *vis = v;
@@ -121,7 +201,12 @@ pub fn logarithmic_distance_render_system(
             *vis = Visibility::Hidden;
             continue;
         }
-        let (pos, scale, v) = compute_logarithmic_transform(asteroid.world_pos, cam_pos, asteroid.radius.max(0.5), 0.008);
+        let (pos, scale, v) = compute_logarithmic_transform(
+            asteroid.world_pos,
+            cam_pos,
+            asteroid.radius.max(0.5),
+            0.008,
+        );
         transform.translation = pos;
         transform.scale = scale;
         *vis = v;
@@ -163,13 +248,18 @@ pub fn update_planet_area_lights_system(
 ) {
     for (area_light, child_of, mut light, mut transform) in &mut area_light_query {
         let parent_entity = child_of.parent();
-        let (world_pos, planet_radius, parent_rot) = if let Ok((planet, p_trans)) = planet_query.get(parent_entity) {
-            (planet.world_pos, planet.radius, p_trans.rotation)
-        } else if let Ok((moon, m_trans)) = moon_query.get(parent_entity) {
-            (moon.world_pos, moon.radius, m_trans.rotation)
-        } else {
-            (area_light.destination_world_pos, area_light.planet_radius, Quat::IDENTITY)
-        };
+        let (world_pos, planet_radius, parent_rot) =
+            if let Ok((planet, p_trans)) = planet_query.get(parent_entity) {
+                (planet.world_pos, planet.radius, p_trans.rotation)
+            } else if let Ok((moon, m_trans)) = moon_query.get(parent_entity) {
+                (moon.world_pos, moon.radius, m_trans.rotation)
+            } else {
+                (
+                    area_light.destination_world_pos,
+                    area_light.planet_radius,
+                    Quat::IDENTITY,
+                )
+            };
 
         let sun_dir_world = -world_pos.normalize_or_zero();
         if sun_dir_world == Vec3::ZERO {
@@ -193,7 +283,9 @@ pub fn update_directional_sunlight_system(
     ship_query: Query<&Transform, With<Ship>>,
     mut sun_light_query: Query<&mut Transform, SunLightFilter>,
 ) {
-    let Ok(ship_transform) = ship_query.single() else { return; };
+    let Ok(ship_transform) = ship_query.single() else {
+        return;
+    };
     let cam_pos = flight_state.world_pos + ship_transform.rotation * Vec3::new(0.0, 1.2, 4.0);
 
     let dir_from_sun = cam_pos.normalize_or_zero();
@@ -206,7 +298,12 @@ pub fn update_directional_sunlight_system(
 
 pub fn animate_sun_surface_system(
     time: Res<Time>,
-    mut sun_query: Query<(&Sun, &mut SunAnimation, &mut Transform, &MeshMaterial3d<StandardMaterial>)>,
+    mut sun_query: Query<(
+        &Sun,
+        &mut SunAnimation,
+        &mut Transform,
+        &MeshMaterial3d<StandardMaterial>,
+    )>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     let delta = time.delta();
@@ -220,7 +317,8 @@ pub fn animate_sun_surface_system(
         anim.pulse_timer += delta_secs;
 
         if let Some(mut mat) = materials.get_mut(mat_handle)
-            && anim.frame_timer.just_finished() && !anim.frame_handles.is_empty()
+            && anim.frame_timer.just_finished()
+            && !anim.frame_handles.is_empty()
         {
             anim.current_frame = (anim.current_frame + 1) % anim.frame_handles.len();
             let next_tex = anim.frame_handles[anim.current_frame].clone();
@@ -260,7 +358,9 @@ mod tests {
         assert_eq!(fill_light_pos, Vec3::new(radius * 2.5, 0.0, 0.0));
 
         let intensity = radius * 25.0;
-        assert!(intensity > 0.0, "Fill light intensity must be active for night side rendering");
+        assert!(
+            intensity > 0.0,
+            "Fill light intensity must be active for night side rendering"
+        );
     }
 }
-

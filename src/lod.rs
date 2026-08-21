@@ -183,7 +183,8 @@ pub fn init_planet_lod_system(
             let fine_f = (p_dir.x * 120.0 + p_dir.z * 100.0).cos();
             let fine_height = fine_f * 0.01;
 
-            let total_height = macro_terrain + (ridge_height + micro_height + fine_height) * (lum + 0.2);
+            let total_height =
+                macro_terrain + (ridge_height + micro_height + fine_height) * (lum + 0.2);
             let disp = total_height * lod.height_scale;
             height_displacements.push(disp);
         }
@@ -257,21 +258,32 @@ pub fn update_planet_lod_mesh_system(
             if lod.is_moon {
                 autopilot.destination_name == lod.moon_name
             } else {
-                planet_query.iter().find(|p| p.index == lod.planet_index).is_some_and(|p| p.name == autopilot.destination_name)
+                planet_query
+                    .iter()
+                    .find(|p| p.index == lod.planet_index)
+                    .is_some_and(|p| p.name == autopilot.destination_name)
             }
         } else {
             false
         };
 
         let is_near = if lod.is_moon {
-            moon_query.iter().find(|m| m.name == lod.moon_name).is_some_and(|m| flight_state.world_pos.distance(m.world_pos) < m.radius * 6.0)
+            moon_query
+                .iter()
+                .find(|m| m.name == lod.moon_name)
+                .is_some_and(|m| flight_state.world_pos.distance(m.world_pos) < m.radius * 6.0)
         } else {
-            planet_query.iter().find(|p| p.index == lod.planet_index).is_some_and(|p| flight_state.world_pos.distance(p.world_pos) < p.radius * 6.0)
+            planet_query
+                .iter()
+                .find(|p| p.index == lod.planet_index)
+                .is_some_and(|p| flight_state.world_pos.distance(p.world_pos) < p.radius * 6.0)
         };
 
         // Quick exit if blend is already 0.0 and target blend was 0.0, and ship is far away
-        if (lod.blend - lod.target_blend).abs() <= 0.001 && lod.target_blend == 0.0
-            && !is_destination && !is_near
+        if (lod.blend - lod.target_blend).abs() <= 0.001
+            && lod.target_blend == 0.0
+            && !is_destination
+            && !is_near
         {
             continue;
         }
@@ -316,7 +328,8 @@ pub fn update_planet_lod_mesh_system(
                     let base_n = Vec3::from_array(lod.base_normals[i]);
                     let lod_n = Vec3::from_array(lod.lod_normals[i]);
 
-                    let blended_n = (base_n * (1.0 - s_blend) + lod_n * s_blend).normalize_or_zero();
+                    let blended_n =
+                        (base_n * (1.0 - s_blend) + lod_n * s_blend).normalize_or_zero();
                     *norm = blended_n.to_array();
                 }
             }
@@ -350,4 +363,3 @@ mod tests {
         assert_eq!(pos_mid, Vec3::new(107.5, 0.0, 0.0));
     }
 }
-

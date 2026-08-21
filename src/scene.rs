@@ -258,9 +258,6 @@ pub fn setup_scene(
     }
 
     // AUDIO ENGINE STARTUP
-    ensure_engine_hum_file();
-    ensure_ambient_piano_file();
-
     let engine_hum_handle: Handle<AudioSource> = asset_server.load("audio/engine_hum.wav");
     commands.spawn((
         EngineSound,
@@ -282,11 +279,16 @@ pub fn setup_scene(
     let earth_orbit_radius = 1.0 * AU; // 149,597,870.7 km
     let earth_orbit_speed = 0.1500;
     let earth_angle = next_orbit_angle();
-    let earth_pos = Vec3::new(earth_orbit_radius * earth_angle.cos(), 0.0, earth_orbit_radius * earth_angle.sin());
+    let earth_pos = Vec3::new(
+        earth_orbit_radius * earth_angle.cos(),
+        0.0,
+        earth_orbit_radius * earth_angle.sin(),
+    );
 
     // Calculate initial deep-space ship spawn position (~2.2 AU / 329.1M km from Sun) facing Earth
     let initial_spawn_dist = 2.2 * AU;
-    let initial_spawn_pos = earth_pos.normalize() * initial_spawn_dist + Vec3::new(0.0, 150_000.0, 0.0);
+    let initial_spawn_pos =
+        earth_pos.normalize() * initial_spawn_dist + Vec3::new(0.0, 150_000.0, 0.0);
     let dir_to_earth = (earth_pos - initial_spawn_pos).normalize_or_zero();
     let initial_ship_rot = crate::flight::rotation_looking_to(dir_to_earth);
 
@@ -304,7 +306,10 @@ pub fn setup_scene(
     // 3D Spaceship Avatar (Scaled to ~0.050 km / 50m length for modern manned spacecraft like SpaceX Starship)
     let avatar_entity = commands
         .spawn((
-            WorldAssetRoot(asset_server.load(bevy::gltf::GltfAssetLabel::Scene(0).from_asset("models/spaceship.glb"))),
+            WorldAssetRoot(
+                asset_server
+                    .load(bevy::gltf::GltfAssetLabel::Scene(0).from_asset("models/spaceship.glb")),
+            ),
             Transform::from_scale(Vec3::splat(0.14))
                 .with_rotation(Quat::from_rotation_y(std::f32::consts::PI)),
         ))
@@ -313,7 +318,6 @@ pub fn setup_scene(
 
     // Attach particle emitters & dynamic lights at rear engine positions on spaceship
     crate::particles::spawn_thruster_emitters(&mut commands, ship_entity);
-
 
     // 3rd-Person Camera positioned behind and slightly above the spaceship avatar
     let camera_entity = commands
@@ -340,8 +344,7 @@ pub fn setup_scene(
                 far: 10_000_000.0,
                 ..default()
             }),
-            Transform::from_xyz(0.0, 1.2, 4.0)
-                .looking_at(Vec3::new(0.0, 0.1, -5.0), Vec3::Y),
+            Transform::from_xyz(0.0, 1.2, 4.0).looking_at(Vec3::new(0.0, 0.1, -5.0), Vec3::Y),
         ))
         .id();
 
@@ -361,7 +364,6 @@ pub fn setup_scene(
         ))
         .id();
     commands.entity(ship_entity).add_child(ship_light);
-
 
     // Ambient Fill Light for deep space (Subtle & Dramatic Night-side Surface Visibility)
     commands.spawn(AmbientLight {
@@ -383,7 +385,6 @@ pub fn setup_scene(
         Transform::IDENTITY,
     ));
 
-
     // ----------------------------------------------------
     // 2. THE SUN (NASA SVS 30362 HIGH-RES RADIANT SURFACE & 16-FRAME ANIMATION LOOP)
     // ----------------------------------------------------
@@ -404,19 +405,21 @@ pub fn setup_scene(
         ..default()
     });
 
-    let sun_entity = commands.spawn((
-        Sun { radius: 696340.0 },
-        SunAnimation {
-            frame_handles: sun_anim_handles,
-            current_frame: 0,
-            frame_timer: Timer::from_seconds(0.35, TimerMode::Repeating),
-            pulse_timer: 0.0,
-        },
-        Mesh3d(sun_mesh),
-        MeshMaterial3d(sun_mat),
-        NoFrustumCulling,
-        Transform::from_xyz(0.0, 0.0, 0.0),
-    )).id();
+    let sun_entity = commands
+        .spawn((
+            Sun { radius: 696340.0 },
+            SunAnimation {
+                frame_handles: sun_anim_handles,
+                current_frame: 0,
+                frame_timer: Timer::from_seconds(0.35, TimerMode::Repeating),
+                pulse_timer: 0.0,
+            },
+            Mesh3d(sun_mesh),
+            MeshMaterial3d(sun_mat),
+            NoFrustumCulling,
+            Transform::from_xyz(0.0, 0.0, 0.0),
+        ))
+        .id();
 
     // Solar Corona Soft Atmospheric Aura (Photorealistic Subtle Glow)
     let corona_mesh = meshes.add(create_uv_sphere(780000.0, 48, 24));
@@ -428,12 +431,14 @@ pub fn setup_scene(
         cull_mode: None,
         ..default()
     });
-    let corona_entity = commands.spawn((
-        Mesh3d(corona_mesh),
-        MeshMaterial3d(corona_mat),
-        NoFrustumCulling,
-        Transform::IDENTITY,
-    )).id();
+    let corona_entity = commands
+        .spawn((
+            Mesh3d(corona_mesh),
+            MeshMaterial3d(corona_mat),
+            NoFrustumCulling,
+            Transform::IDENTITY,
+        ))
+        .id();
     commands.entity(sun_entity).add_child(corona_entity);
 
     // Sun Core Sunlight (PointLight)
@@ -456,7 +461,11 @@ pub fn setup_scene(
     let mercury_orbit_radius = 0.387098 * AU; // 57,909,175.0 km
     let mercury_orbit_speed = 0.6225; // 4.15x Earth speed
     let mercury_angle = next_orbit_angle();
-    let mercury_pos = Vec3::new(mercury_orbit_radius * mercury_angle.cos(), 0.0, mercury_orbit_radius * mercury_angle.sin());
+    let mercury_pos = Vec3::new(
+        mercury_orbit_radius * mercury_angle.cos(),
+        0.0,
+        mercury_orbit_radius * mercury_angle.sin(),
+    );
     let mercury_tex: Handle<Image> = asset_server.load("textures/mercury.jpg");
     let mercury_mesh = meshes.add(create_uv_sphere(2439.7, 192, 96));
     let mercury_mat = materials.add(StandardMaterial {
@@ -467,29 +476,35 @@ pub fn setup_scene(
         reflectance: 0.12,
         ..default()
     });
-    let mercury_entity = commands.spawn((
-        Planet {
-            name: "Mercury",
-            index: 1,
-            radius: 2439.7,
-            orbit_radius: mercury_orbit_radius,
-            orbit_speed: mercury_orbit_speed,
-            orbit_angle: mercury_angle,
-            rotation_speed: 0.00005, // 58.65d spin
-            world_pos: mercury_pos,
-        },
-        PlanetLod::new(1, false, "", 18.0, mercury_tex.clone(), 192, 96),
-        Mesh3d(mercury_mesh),
-        MeshMaterial3d(mercury_mat),
-        Transform::from_translation(mercury_pos),
-    )).id();
+    let mercury_entity = commands
+        .spawn((
+            Planet {
+                name: "Mercury",
+                index: 1,
+                radius: 2439.7,
+                orbit_radius: mercury_orbit_radius,
+                orbit_speed: mercury_orbit_speed,
+                orbit_angle: mercury_angle,
+                rotation_speed: 0.00005, // 58.65d spin
+                world_pos: mercury_pos,
+            },
+            PlanetLod::new(1, false, "", 18.0, mercury_tex.clone(), 192, 96),
+            Mesh3d(mercury_mesh),
+            MeshMaterial3d(mercury_mat),
+            Transform::from_translation(mercury_pos),
+        ))
+        .id();
     spawn_planet_area_light(&mut commands, mercury_entity, mercury_pos, 2439.7);
 
     // --- PLANET 2: VENUS (0.7233 AU) ---
     let venus_orbit_radius = 0.723332 * AU; // 108,208,614.0 km
     let venus_orbit_speed = 0.2430; // 1.62x Earth speed
     let venus_angle = next_orbit_angle();
-    let venus_pos = Vec3::new(venus_orbit_radius * venus_angle.cos(), 0.0, venus_orbit_radius * venus_angle.sin());
+    let venus_pos = Vec3::new(
+        venus_orbit_radius * venus_angle.cos(),
+        0.0,
+        venus_orbit_radius * venus_angle.sin(),
+    );
     let venus_tex: Handle<Image> = asset_server.load("textures/venus.jpg");
     let venus_mesh = meshes.add(create_uv_sphere(6051.8, 192, 96));
     let venus_mat = materials.add(StandardMaterial {
@@ -500,22 +515,24 @@ pub fn setup_scene(
         reflectance: 0.25,
         ..default()
     });
-    let venus_entity = commands.spawn((
-        Planet {
-            name: "Venus",
-            index: 2,
-            radius: 6051.8,
-            orbit_radius: venus_orbit_radius,
-            orbit_speed: venus_orbit_speed,
-            orbit_angle: venus_angle,
-            rotation_speed: -0.00001, // Retrograde spin (243d)
-            world_pos: venus_pos,
-        },
-        PlanetLod::new(2, false, "", 22.0, venus_tex.clone(), 192, 96),
-        Mesh3d(venus_mesh),
-        MeshMaterial3d(venus_mat),
-        Transform::from_translation(venus_pos),
-    )).id();
+    let venus_entity = commands
+        .spawn((
+            Planet {
+                name: "Venus",
+                index: 2,
+                radius: 6051.8,
+                orbit_radius: venus_orbit_radius,
+                orbit_speed: venus_orbit_speed,
+                orbit_angle: venus_angle,
+                rotation_speed: -0.00001, // Retrograde spin (243d)
+                world_pos: venus_pos,
+            },
+            PlanetLod::new(2, false, "", 22.0, venus_tex.clone(), 192, 96),
+            Mesh3d(venus_mesh),
+            MeshMaterial3d(venus_mat),
+            Transform::from_translation(venus_pos),
+        ))
+        .id();
     spawn_planet_area_light(&mut commands, venus_entity, venus_pos, 6051.8);
 
     // --- PLANET 3: EARTH (1.0000 AU) & THE MOON ---
@@ -530,22 +547,24 @@ pub fn setup_scene(
         reflectance: 0.20,
         ..default()
     });
-    let earth_entity = commands.spawn((
-        Planet {
-            name: "Earth",
-            index: 3,
-            radius: 6371.0,
-            orbit_radius: earth_orbit_radius,
-            orbit_speed: earth_orbit_speed,
-            orbit_angle: earth_angle,
-            rotation_speed: 0.002, // 24h spin
-            world_pos: earth_pos,
-        },
-        PlanetLod::new(3, false, "", 25.0, earth_tex.clone(), 192, 96),
-        Mesh3d(earth_mesh),
-        MeshMaterial3d(earth_mat),
-        Transform::from_translation(earth_pos),
-    )).id();
+    let earth_entity = commands
+        .spawn((
+            Planet {
+                name: "Earth",
+                index: 3,
+                radius: 6371.0,
+                orbit_radius: earth_orbit_radius,
+                orbit_speed: earth_orbit_speed,
+                orbit_angle: earth_angle,
+                rotation_speed: 0.002, // 24h spin
+                world_pos: earth_pos,
+            },
+            PlanetLod::new(3, false, "", 25.0, earth_tex.clone(), 192, 96),
+            Mesh3d(earth_mesh),
+            MeshMaterial3d(earth_mat),
+            Transform::from_translation(earth_pos),
+        ))
+        .id();
     spawn_planet_area_light(&mut commands, earth_entity, earth_pos, 6371.0);
 
     // Earth's Atmosphere Layer (Glow Shell)
@@ -556,18 +575,25 @@ pub fn setup_scene(
         unlit: true,
         ..default()
     });
-    let earth_atmo_entity = commands.spawn((
-        Mesh3d(earth_atmo_mesh),
-        MeshMaterial3d(earth_atmo_mat),
-        Transform::IDENTITY,
-    )).id();
+    let earth_atmo_entity = commands
+        .spawn((
+            Mesh3d(earth_atmo_mesh),
+            MeshMaterial3d(earth_atmo_mat),
+            Transform::IDENTITY,
+        ))
+        .id();
     commands.entity(earth_entity).add_child(earth_atmo_entity);
 
     // Earth's Satellite: The Moon (0.00257 AU / 384,400 km orbit around Earth)
     let moon_orbit_radius = 384400.0; // 384,400 km orbit
     let moon_orbit_speed = 0.0547; // 27.3d orbit
     let moon_angle = next_orbit_angle();
-    let moon_pos = earth_pos + Vec3::new(moon_orbit_radius * moon_angle.cos(), 0.0, moon_orbit_radius * moon_angle.sin());
+    let moon_pos = earth_pos
+        + Vec3::new(
+            moon_orbit_radius * moon_angle.cos(),
+            0.0,
+            moon_orbit_radius * moon_angle.sin(),
+        );
     let moon_tex: Handle<Image> = asset_server.load("textures/moon.jpg");
     let moon_mesh = meshes.add(create_uv_sphere(1737.4, 96, 48));
     let moon_mat = materials.add(StandardMaterial {
@@ -578,29 +604,35 @@ pub fn setup_scene(
         reflectance: 0.12,
         ..default()
     });
-    let moon_entity = commands.spawn((
-        Moon {
-            name: "Moon",
-            parent_index: 3,
-            radius: 1737.4,
-            orbit_radius: moon_orbit_radius,
-            orbit_speed: moon_orbit_speed,
-            orbit_angle: moon_angle,
-            rotation_speed: 0.0547, // Synchronous rotation
-            world_pos: moon_pos,
-        },
-        PlanetLod::new(3, true, "Moon", 12.0, moon_tex.clone(), 96, 48),
-        Mesh3d(moon_mesh),
-        MeshMaterial3d(moon_mat),
-        Transform::from_translation(moon_pos),
-    )).id();
+    let moon_entity = commands
+        .spawn((
+            Moon {
+                name: "Moon",
+                parent_index: 3,
+                radius: 1737.4,
+                orbit_radius: moon_orbit_radius,
+                orbit_speed: moon_orbit_speed,
+                orbit_angle: moon_angle,
+                rotation_speed: 0.0547, // Synchronous rotation
+                world_pos: moon_pos,
+            },
+            PlanetLod::new(3, true, "Moon", 12.0, moon_tex.clone(), 96, 48),
+            Mesh3d(moon_mesh),
+            MeshMaterial3d(moon_mat),
+            Transform::from_translation(moon_pos),
+        ))
+        .id();
     spawn_planet_area_light(&mut commands, moon_entity, moon_pos, 1737.4);
 
     // --- PLANET 4: MARS (1.5237 AU) ---
     let mars_orbit_radius = 1.523_68 * AU; // 227,938,284.0 km
     let mars_orbit_speed = 0.0798; // 0.53x Earth speed
     let mars_angle = next_orbit_angle();
-    let mars_pos = Vec3::new(mars_orbit_radius * mars_angle.cos(), 0.0, mars_orbit_radius * mars_angle.sin());
+    let mars_pos = Vec3::new(
+        mars_orbit_radius * mars_angle.cos(),
+        0.0,
+        mars_orbit_radius * mars_angle.sin(),
+    );
     let mars_tex: Handle<Image> = asset_server.load("textures/mars.jpg");
     let mars_mesh = meshes.add(create_uv_sphere(3389.5, 192, 96));
     let mars_mat = materials.add(StandardMaterial {
@@ -611,29 +643,35 @@ pub fn setup_scene(
         reflectance: 0.12,
         ..default()
     });
-    let mars_entity = commands.spawn((
-        Planet {
-            name: "Mars",
-            index: 4,
-            radius: 3389.5,
-            orbit_radius: mars_orbit_radius,
-            orbit_speed: mars_orbit_speed,
-            orbit_angle: mars_angle,
-            rotation_speed: 0.0019, // 24.6h spin
-            world_pos: mars_pos,
-        },
-        PlanetLod::new(4, false, "", 20.0, mars_tex.clone(), 192, 96),
-        Mesh3d(mars_mesh),
-        MeshMaterial3d(mars_mat),
-        Transform::from_translation(mars_pos),
-    )).id();
+    let mars_entity = commands
+        .spawn((
+            Planet {
+                name: "Mars",
+                index: 4,
+                radius: 3389.5,
+                orbit_radius: mars_orbit_radius,
+                orbit_speed: mars_orbit_speed,
+                orbit_angle: mars_angle,
+                rotation_speed: 0.0019, // 24.6h spin
+                world_pos: mars_pos,
+            },
+            PlanetLod::new(4, false, "", 20.0, mars_tex.clone(), 192, 96),
+            Mesh3d(mars_mesh),
+            MeshMaterial3d(mars_mat),
+            Transform::from_translation(mars_pos),
+        ))
+        .id();
     spawn_planet_area_light(&mut commands, mars_entity, mars_pos, 3389.5);
 
     // --- DWARF PLANET: CERES (2.767 AU) ---
     let ceres_orbit_radius = 2.767 * AU; // 413,937,308.0 km
     let ceres_orbit_speed = 0.0326;
     let ceres_angle = next_orbit_angle();
-    let ceres_pos = Vec3::new(ceres_orbit_radius * ceres_angle.cos(), 0.0, ceres_orbit_radius * ceres_angle.sin());
+    let ceres_pos = Vec3::new(
+        ceres_orbit_radius * ceres_angle.cos(),
+        0.0,
+        ceres_orbit_radius * ceres_angle.sin(),
+    );
     let ceres_tex: Handle<Image> = asset_server.load("textures/ceres.jpg");
     let ceres_mesh = meshes.add(create_uv_sphere(473.0, 96, 48));
     let ceres_mat = materials.add(StandardMaterial {
@@ -644,22 +682,24 @@ pub fn setup_scene(
         reflectance: 0.12,
         ..default()
     });
-    let ceres_entity = commands.spawn((
-        Planet {
-            name: "Ceres",
-            index: 10,
-            radius: 473.0,
-            orbit_radius: ceres_orbit_radius,
-            orbit_speed: ceres_orbit_speed,
-            orbit_angle: ceres_angle,
-            rotation_speed: 0.005, // 9h spin
-            world_pos: ceres_pos,
-        },
-        PlanetLod::new(10, false, "", 8.0, ceres_tex.clone(), 96, 48),
-        Mesh3d(ceres_mesh),
-        MeshMaterial3d(ceres_mat),
-        Transform::from_translation(ceres_pos).with_scale(Vec3::new(1.0, 0.923, 1.0)),
-    )).id();
+    let ceres_entity = commands
+        .spawn((
+            Planet {
+                name: "Ceres",
+                index: 10,
+                radius: 473.0,
+                orbit_radius: ceres_orbit_radius,
+                orbit_speed: ceres_orbit_speed,
+                orbit_angle: ceres_angle,
+                rotation_speed: 0.005, // 9h spin
+                world_pos: ceres_pos,
+            },
+            PlanetLod::new(10, false, "", 8.0, ceres_tex.clone(), 96, 48),
+            Mesh3d(ceres_mesh),
+            MeshMaterial3d(ceres_mat),
+            Transform::from_translation(ceres_pos).with_scale(Vec3::new(1.0, 0.923, 1.0)),
+        ))
+        .id();
     spawn_planet_area_light(&mut commands, ceres_entity, ceres_pos, 473.0);
 
     // --- MAIN ASTEROID BELT (2.1 AU to 3.3 AU: ~500,000 - ~800,000 KM) ---
@@ -742,7 +782,11 @@ pub fn setup_scene(
     let jupiter_orbit_radius = 5.204_4 * AU; // 778,567,160.0 km
     let jupiter_orbit_speed = 0.012645; // 0.0843x Earth speed
     let jupiter_angle = next_orbit_angle();
-    let jupiter_pos = Vec3::new(jupiter_orbit_radius * jupiter_angle.cos(), 0.0, jupiter_orbit_radius * jupiter_angle.sin());
+    let jupiter_pos = Vec3::new(
+        jupiter_orbit_radius * jupiter_angle.cos(),
+        0.0,
+        jupiter_orbit_radius * jupiter_angle.sin(),
+    );
     let jupiter_tex: Handle<Image> = asset_server.load("textures/jupiter.jpg");
     let jupiter_mesh = meshes.add(create_uv_sphere(69911.0, 192, 96));
     let jupiter_mat = materials.add(StandardMaterial {
@@ -753,29 +797,36 @@ pub fn setup_scene(
         reflectance: 0.22,
         ..default()
     });
-    let jupiter_entity = commands.spawn((
-        Planet {
-            name: "Jupiter",
-            index: 5,
-            radius: 69911.0,
-            orbit_radius: jupiter_orbit_radius,
-            orbit_speed: jupiter_orbit_speed,
-            orbit_angle: jupiter_angle,
-            rotation_speed: 0.00726, // 9.92h fast spin
-            world_pos: jupiter_pos,
-        },
-        PlanetLod::new(5, false, "", 40.0, jupiter_tex.clone(), 192, 96),
-        Mesh3d(jupiter_mesh),
-        MeshMaterial3d(jupiter_mat),
-        Transform::from_translation(jupiter_pos).with_scale(Vec3::new(1.0, 0.935, 1.0)), // Oblate Spheroid (f=0.0649)
-    )).id();
+    let jupiter_entity = commands
+        .spawn((
+            Planet {
+                name: "Jupiter",
+                index: 5,
+                radius: 69911.0,
+                orbit_radius: jupiter_orbit_radius,
+                orbit_speed: jupiter_orbit_speed,
+                orbit_angle: jupiter_angle,
+                rotation_speed: 0.00726, // 9.92h fast spin
+                world_pos: jupiter_pos,
+            },
+            PlanetLod::new(5, false, "", 40.0, jupiter_tex.clone(), 192, 96),
+            Mesh3d(jupiter_mesh),
+            MeshMaterial3d(jupiter_mat),
+            Transform::from_translation(jupiter_pos).with_scale(Vec3::new(1.0, 0.935, 1.0)), // Oblate Spheroid (f=0.0649)
+        ))
+        .id();
     spawn_planet_area_light(&mut commands, jupiter_entity, jupiter_pos, 69911.0);
 
     // Io
     let io_orbit_radius = 421700.0; // 421,700 km orbit around Jupiter
     let io_orbit_speed = 0.45;
     let io_angle = next_orbit_angle();
-    let io_pos = jupiter_pos + Vec3::new(io_orbit_radius * io_angle.cos(), 0.0, io_orbit_radius * io_angle.sin());
+    let io_pos = jupiter_pos
+        + Vec3::new(
+            io_orbit_radius * io_angle.cos(),
+            0.0,
+            io_orbit_radius * io_angle.sin(),
+        );
     let io_mesh = meshes.add(create_uv_sphere(1821.6, 192, 96));
     let io_mat = materials.add(StandardMaterial {
         base_color: Color::srgb(0.90, 0.85, 0.25),
@@ -784,29 +835,36 @@ pub fn setup_scene(
         reflectance: 0.22,
         ..default()
     });
-    let io_entity = commands.spawn((
-        Moon {
-            name: "Io",
-            parent_index: 5,
-            radius: 1821.6,
-            orbit_radius: io_orbit_radius,
-            orbit_speed: io_orbit_speed,
-            orbit_angle: io_angle,
-            rotation_speed: 0.00169, // Tidally locked
-            world_pos: io_pos,
-        },
-        PlanetLod::new(5, true, "Io", 11.25, jupiter_tex.clone(), 192, 96),
-        Mesh3d(io_mesh),
-        MeshMaterial3d(io_mat),
-        Transform::from_translation(io_pos),
-    )).id();
+    let io_entity = commands
+        .spawn((
+            Moon {
+                name: "Io",
+                parent_index: 5,
+                radius: 1821.6,
+                orbit_radius: io_orbit_radius,
+                orbit_speed: io_orbit_speed,
+                orbit_angle: io_angle,
+                rotation_speed: 0.00169, // Tidally locked
+                world_pos: io_pos,
+            },
+            PlanetLod::new(5, true, "Io", 11.25, jupiter_tex.clone(), 192, 96),
+            Mesh3d(io_mesh),
+            MeshMaterial3d(io_mat),
+            Transform::from_translation(io_pos),
+        ))
+        .id();
     spawn_planet_area_light(&mut commands, io_entity, io_pos, 1821.6);
 
     // Europa
     let europa_orbit_radius = 670900.0; // 670,900 km orbit around Jupiter
     let europa_orbit_speed = 0.32;
     let europa_angle = next_orbit_angle();
-    let europa_pos = jupiter_pos + Vec3::new(europa_orbit_radius * europa_angle.cos(), 0.0, europa_orbit_radius * europa_angle.sin());
+    let europa_pos = jupiter_pos
+        + Vec3::new(
+            europa_orbit_radius * europa_angle.cos(),
+            0.0,
+            europa_orbit_radius * europa_angle.sin(),
+        );
     let europa_mesh = meshes.add(create_uv_sphere(1560.8, 192, 96));
     let europa_mat = materials.add(StandardMaterial {
         base_color: Color::srgb(0.90, 0.92, 0.96),
@@ -815,29 +873,35 @@ pub fn setup_scene(
         reflectance: 0.28,
         ..default()
     });
-    let europa_entity = commands.spawn((
-        Moon {
-            name: "Europa",
-            parent_index: 5,
-            radius: 1560.8,
-            orbit_radius: europa_orbit_radius,
-            orbit_speed: europa_orbit_speed,
-            orbit_angle: europa_angle,
-            rotation_speed: 0.00084, // Tidally locked
-            world_pos: europa_pos,
-        },
-        PlanetLod::new(5, true, "Europa", 8.75, jupiter_tex.clone(), 192, 96),
-        Mesh3d(europa_mesh),
-        MeshMaterial3d(europa_mat),
-        Transform::from_translation(europa_pos),
-    )).id();
+    let europa_entity = commands
+        .spawn((
+            Moon {
+                name: "Europa",
+                parent_index: 5,
+                radius: 1560.8,
+                orbit_radius: europa_orbit_radius,
+                orbit_speed: europa_orbit_speed,
+                orbit_angle: europa_angle,
+                rotation_speed: 0.00084, // Tidally locked
+                world_pos: europa_pos,
+            },
+            PlanetLod::new(5, true, "Europa", 8.75, jupiter_tex.clone(), 192, 96),
+            Mesh3d(europa_mesh),
+            MeshMaterial3d(europa_mat),
+            Transform::from_translation(europa_pos),
+        ))
+        .id();
     spawn_planet_area_light(&mut commands, europa_entity, europa_pos, 1560.8);
 
     // --- PLANET 6: SATURN & REALISTIC 2D RING SYSTEM WITH DUST & ROCKS (9.5826 AU) ---
     let saturn_orbit_radius = 9.582_6 * AU; // 1,433,536,554.0 km
     let saturn_orbit_speed = 0.005085; // 0.0339x Earth speed
     let saturn_angle = next_orbit_angle();
-    let saturn_pos = Vec3::new(saturn_orbit_radius * saturn_angle.cos(), 0.0, saturn_orbit_radius * saturn_angle.sin());
+    let saturn_pos = Vec3::new(
+        saturn_orbit_radius * saturn_angle.cos(),
+        0.0,
+        saturn_orbit_radius * saturn_angle.sin(),
+    );
     let saturn_tex: Handle<Image> = asset_server.load("textures/saturn.jpg");
     let saturn_mesh = meshes.add(create_uv_sphere(58232.0, 192, 96));
     let saturn_mat = materials.add(StandardMaterial {
@@ -878,11 +942,13 @@ pub fn setup_scene(
         cull_mode: None,
         ..default()
     });
-    let saturn_atmo_entity = commands.spawn((
-        Mesh3d(saturn_atmo_mesh),
-        MeshMaterial3d(saturn_atmo_mat),
-        Transform::IDENTITY,
-    )).id();
+    let saturn_atmo_entity = commands
+        .spawn((
+            Mesh3d(saturn_atmo_mesh),
+            MeshMaterial3d(saturn_atmo_mat),
+            Transform::IDENTITY,
+        ))
+        .id();
     commands.entity(saturn_entity).add_child(saturn_atmo_entity);
 
     // Saturn Ring System (Transparent 2D Ring Plane Disk with Radial Texture: Real 74,500 km to 136,775 km boundary)
@@ -950,7 +1016,11 @@ pub fn setup_scene(
     let uranus_orbit_radius = 19.201 * AU; // 2,872,428,715.0 km
     let uranus_orbit_speed = 0.001785; // 0.0119x Earth speed
     let uranus_angle = next_orbit_angle();
-    let uranus_pos = Vec3::new(uranus_orbit_radius * uranus_angle.cos(), 0.0, uranus_orbit_radius * uranus_angle.sin());
+    let uranus_pos = Vec3::new(
+        uranus_orbit_radius * uranus_angle.cos(),
+        0.0,
+        uranus_orbit_radius * uranus_angle.sin(),
+    );
     let uranus_tex: Handle<Image> = asset_server.load("textures/uranus.jpg");
     let uranus_mesh = meshes.add(create_uv_sphere(25362.0, 192, 96));
     let uranus_mat = materials.add(StandardMaterial {
@@ -961,29 +1031,35 @@ pub fn setup_scene(
         reflectance: 0.15,
         ..default()
     });
-    let uranus_entity = commands.spawn((
-        Planet {
-            name: "Uranus",
-            index: 7,
-            radius: 25362.0,
-            orbit_radius: uranus_orbit_radius,
-            orbit_speed: uranus_orbit_speed,
-            orbit_angle: uranus_angle,
-            rotation_speed: -0.00418, // Retrograde spin 17.24h
-            world_pos: uranus_pos,
-        },
-        PlanetLod::new(7, false, "", 20.0, uranus_tex.clone(), 192, 96),
-        Mesh3d(uranus_mesh),
-        MeshMaterial3d(uranus_mat),
-        Transform::from_translation(uranus_pos).with_scale(Vec3::new(1.0, 0.977, 1.0)),
-    )).id();
+    let uranus_entity = commands
+        .spawn((
+            Planet {
+                name: "Uranus",
+                index: 7,
+                radius: 25362.0,
+                orbit_radius: uranus_orbit_radius,
+                orbit_speed: uranus_orbit_speed,
+                orbit_angle: uranus_angle,
+                rotation_speed: -0.00418, // Retrograde spin 17.24h
+                world_pos: uranus_pos,
+            },
+            PlanetLod::new(7, false, "", 20.0, uranus_tex.clone(), 192, 96),
+            Mesh3d(uranus_mesh),
+            MeshMaterial3d(uranus_mat),
+            Transform::from_translation(uranus_pos).with_scale(Vec3::new(1.0, 0.977, 1.0)),
+        ))
+        .id();
     spawn_planet_area_light(&mut commands, uranus_entity, uranus_pos, 25362.0);
 
     // --- PLANET 8: NEPTUNE (30.047 AU) ---
     let neptune_orbit_radius = 30.047 * AU; // 4,494,967,221.0 km
     let neptune_orbit_speed = 0.000915; // 0.0061x Earth speed
     let neptune_angle = next_orbit_angle();
-    let neptune_pos = Vec3::new(neptune_orbit_radius * neptune_angle.cos(), 0.0, neptune_orbit_radius * neptune_angle.sin());
+    let neptune_pos = Vec3::new(
+        neptune_orbit_radius * neptune_angle.cos(),
+        0.0,
+        neptune_orbit_radius * neptune_angle.sin(),
+    );
     let neptune_tex: Handle<Image> = asset_server.load("textures/neptune.jpg");
     let neptune_mesh = meshes.add(create_uv_sphere(24622.0, 192, 96));
     let neptune_mat = materials.add(StandardMaterial {
@@ -994,29 +1070,35 @@ pub fn setup_scene(
         reflectance: 0.15,
         ..default()
     });
-    let neptune_entity = commands.spawn((
-        Planet {
-            name: "Neptune",
-            index: 8,
-            radius: 24622.0,
-            orbit_radius: neptune_orbit_radius,
-            orbit_speed: neptune_orbit_speed,
-            orbit_angle: neptune_angle,
-            rotation_speed: 0.00447, // 16.11h spin
-            world_pos: neptune_pos,
-        },
-        PlanetLod::new(8, false, "", 20.0, neptune_tex.clone(), 192, 96),
-        Mesh3d(neptune_mesh),
-        MeshMaterial3d(neptune_mat),
-        Transform::from_translation(neptune_pos).with_scale(Vec3::new(1.0, 0.983, 1.0)),
-    )).id();
+    let neptune_entity = commands
+        .spawn((
+            Planet {
+                name: "Neptune",
+                index: 8,
+                radius: 24622.0,
+                orbit_radius: neptune_orbit_radius,
+                orbit_speed: neptune_orbit_speed,
+                orbit_angle: neptune_angle,
+                rotation_speed: 0.00447, // 16.11h spin
+                world_pos: neptune_pos,
+            },
+            PlanetLod::new(8, false, "", 20.0, neptune_tex.clone(), 192, 96),
+            Mesh3d(neptune_mesh),
+            MeshMaterial3d(neptune_mat),
+            Transform::from_translation(neptune_pos).with_scale(Vec3::new(1.0, 0.983, 1.0)),
+        ))
+        .id();
     spawn_planet_area_light(&mut commands, neptune_entity, neptune_pos, 24622.0);
 
     // --- DWARF PLANET 2: PLUTO & MOON CHARON (39.482 AU) ---
     let pluto_orbit_radius = 39.482 * AU; // 5,906,382,920.0 km
     let pluto_orbit_speed = 0.00060; // 0.0040x Earth speed
     let pluto_angle = next_orbit_angle();
-    let pluto_pos = Vec3::new(pluto_orbit_radius * pluto_angle.cos(), 0.0, pluto_orbit_radius * pluto_angle.sin());
+    let pluto_pos = Vec3::new(
+        pluto_orbit_radius * pluto_angle.cos(),
+        0.0,
+        pluto_orbit_radius * pluto_angle.sin(),
+    );
     let pluto_tex: Handle<Image> = asset_server.load("textures/pluto.jpg");
     let pluto_mesh = meshes.add(create_uv_sphere(1188.3, 192, 96));
     let pluto_mat = materials.add(StandardMaterial {
@@ -1027,29 +1109,36 @@ pub fn setup_scene(
         reflectance: 0.12,
         ..default()
     });
-    let pluto_entity = commands.spawn((
-        Planet {
-            name: "Pluto",
-            index: 9,
-            radius: 1188.3,
-            orbit_radius: pluto_orbit_radius,
-            orbit_speed: pluto_orbit_speed,
-            orbit_angle: pluto_angle,
-            rotation_speed: 0.00047, // 6.39d spin
-            world_pos: pluto_pos,
-        },
-        PlanetLod::new(9, false, "", 10.0, pluto_tex.clone(), 192, 96),
-        Mesh3d(pluto_mesh),
-        MeshMaterial3d(pluto_mat),
-        Transform::from_translation(pluto_pos),
-    )).id();
+    let pluto_entity = commands
+        .spawn((
+            Planet {
+                name: "Pluto",
+                index: 9,
+                radius: 1188.3,
+                orbit_radius: pluto_orbit_radius,
+                orbit_speed: pluto_orbit_speed,
+                orbit_angle: pluto_angle,
+                rotation_speed: 0.00047, // 6.39d spin
+                world_pos: pluto_pos,
+            },
+            PlanetLod::new(9, false, "", 10.0, pluto_tex.clone(), 192, 96),
+            Mesh3d(pluto_mesh),
+            MeshMaterial3d(pluto_mat),
+            Transform::from_translation(pluto_pos),
+        ))
+        .id();
     spawn_planet_area_light(&mut commands, pluto_entity, pluto_pos, 1188.3);
 
     // Charon
     let charon_orbit_radius = 19591.0; // 19,591 km orbit
     let charon_orbit_speed = 0.2;
     let charon_angle = next_orbit_angle();
-    let charon_pos = pluto_pos + Vec3::new(charon_orbit_radius * charon_angle.cos(), 0.0, charon_orbit_radius * charon_angle.sin());
+    let charon_pos = pluto_pos
+        + Vec3::new(
+            charon_orbit_radius * charon_angle.cos(),
+            0.0,
+            charon_orbit_radius * charon_angle.sin(),
+        );
     let charon_mesh = meshes.add(create_uv_sphere(606.0, 192, 96));
     let charon_mat = materials.add(StandardMaterial {
         base_color: Color::srgb(0.75, 0.73, 0.70),
@@ -1058,29 +1147,35 @@ pub fn setup_scene(
         reflectance: 0.12,
         ..default()
     });
-    let charon_entity = commands.spawn((
-        Moon {
-            name: "Charon",
-            parent_index: 9,
-            radius: 606.0,
-            orbit_radius: charon_orbit_radius,
-            orbit_speed: charon_orbit_speed,
-            orbit_angle: charon_angle,
-            rotation_speed: 0.00047, // Tidally locked
-            world_pos: charon_pos,
-        },
-        PlanetLod::new(9, true, "Charon", 6.25, pluto_tex.clone(), 192, 96),
-        Mesh3d(charon_mesh),
-        MeshMaterial3d(charon_mat),
-        Transform::from_translation(charon_pos),
-    )).id();
+    let charon_entity = commands
+        .spawn((
+            Moon {
+                name: "Charon",
+                parent_index: 9,
+                radius: 606.0,
+                orbit_radius: charon_orbit_radius,
+                orbit_speed: charon_orbit_speed,
+                orbit_angle: charon_angle,
+                rotation_speed: 0.00047, // Tidally locked
+                world_pos: charon_pos,
+            },
+            PlanetLod::new(9, true, "Charon", 6.25, pluto_tex.clone(), 192, 96),
+            Mesh3d(charon_mesh),
+            MeshMaterial3d(charon_mat),
+            Transform::from_translation(charon_pos),
+        ))
+        .id();
     spawn_planet_area_light(&mut commands, charon_entity, charon_pos, 606.0);
 
     // --- DWARF PLANET 3: HAUMEA (43.218 AU) ---
     let haumea_orbit_radius = 43.218 * AU; // 6,465,321,155.0 km
     let haumea_orbit_speed = 0.000525; // 0.0035x Earth speed
     let haumea_angle = next_orbit_angle();
-    let haumea_pos = Vec3::new(haumea_orbit_radius * haumea_angle.cos(), 0.0, haumea_orbit_radius * haumea_angle.sin());
+    let haumea_pos = Vec3::new(
+        haumea_orbit_radius * haumea_angle.cos(),
+        0.0,
+        haumea_orbit_radius * haumea_angle.sin(),
+    );
     let haumea_tex: Handle<Image> = asset_server.load("textures/haumea.jpg");
     let haumea_mesh = meshes.add(create_uv_sphere(1050.0, 192, 96));
     let haumea_mat = materials.add(StandardMaterial {
@@ -1091,29 +1186,35 @@ pub fn setup_scene(
         reflectance: 0.20,
         ..default()
     });
-    let haumea_entity = commands.spawn((
-        Planet {
-            name: "Haumea",
-            index: 11,
-            radius: 1050.0,
-            orbit_radius: haumea_orbit_radius,
-            orbit_speed: haumea_orbit_speed,
-            orbit_angle: haumea_angle,
-            rotation_speed: 0.01840, // Ultra-fast 3.91h spin!
-            world_pos: haumea_pos,
-        },
-        PlanetLod::new(11, false, "", 8.75, haumea_tex.clone(), 192, 96),
-        Mesh3d(haumea_mesh),
-        MeshMaterial3d(haumea_mat),
-        Transform::from_translation(haumea_pos).with_scale(Vec3::new(1.35, 0.85, 1.0)), // Triaxial Ellipsoid (1,050 x 840 x 537 km)
-    )).id();
+    let haumea_entity = commands
+        .spawn((
+            Planet {
+                name: "Haumea",
+                index: 11,
+                radius: 1050.0,
+                orbit_radius: haumea_orbit_radius,
+                orbit_speed: haumea_orbit_speed,
+                orbit_angle: haumea_angle,
+                rotation_speed: 0.01840, // Ultra-fast 3.91h spin!
+                world_pos: haumea_pos,
+            },
+            PlanetLod::new(11, false, "", 8.75, haumea_tex.clone(), 192, 96),
+            Mesh3d(haumea_mesh),
+            MeshMaterial3d(haumea_mat),
+            Transform::from_translation(haumea_pos).with_scale(Vec3::new(1.35, 0.85, 1.0)), // Triaxial Ellipsoid (1,050 x 840 x 537 km)
+        ))
+        .id();
     spawn_planet_area_light(&mut commands, haumea_entity, haumea_pos, 1050.0);
 
     // --- DWARF PLANET 4: MAKEMAKE (45.563 AU) ---
     let makemake_orbit_radius = 45.563 * AU; // 6,816,027,787.0 km
     let makemake_orbit_speed = 0.00048; // 0.0032x Earth speed
     let makemake_angle = next_orbit_angle();
-    let makemake_pos = Vec3::new(makemake_orbit_radius * makemake_angle.cos(), 0.0, makemake_orbit_radius * makemake_angle.sin());
+    let makemake_pos = Vec3::new(
+        makemake_orbit_radius * makemake_angle.cos(),
+        0.0,
+        makemake_orbit_radius * makemake_angle.sin(),
+    );
     let makemake_tex: Handle<Image> = asset_server.load("textures/makemake.jpg");
     let makemake_mesh = meshes.add(create_uv_sphere(715.0, 192, 96));
     let makemake_mat = materials.add(StandardMaterial {
@@ -1124,29 +1225,35 @@ pub fn setup_scene(
         reflectance: 0.20,
         ..default()
     });
-    let makemake_entity = commands.spawn((
-        Planet {
-            name: "Makemake",
-            index: 12,
-            radius: 715.0,
-            orbit_radius: makemake_orbit_radius,
-            orbit_speed: makemake_orbit_speed,
-            orbit_angle: makemake_angle,
-            rotation_speed: 0.00320, // 22.48h spin
-            world_pos: makemake_pos,
-        },
-        PlanetLod::new(12, false, "", 7.5, makemake_tex.clone(), 192, 96),
-        Mesh3d(makemake_mesh),
-        MeshMaterial3d(makemake_mat),
-        Transform::from_translation(makemake_pos),
-    )).id();
+    let makemake_entity = commands
+        .spawn((
+            Planet {
+                name: "Makemake",
+                index: 12,
+                radius: 715.0,
+                orbit_radius: makemake_orbit_radius,
+                orbit_speed: makemake_orbit_speed,
+                orbit_angle: makemake_angle,
+                rotation_speed: 0.00320, // 22.48h spin
+                world_pos: makemake_pos,
+            },
+            PlanetLod::new(12, false, "", 7.5, makemake_tex.clone(), 192, 96),
+            Mesh3d(makemake_mesh),
+            MeshMaterial3d(makemake_mat),
+            Transform::from_translation(makemake_pos),
+        ))
+        .id();
     spawn_planet_area_light(&mut commands, makemake_entity, makemake_pos, 715.0);
 
     // --- DWARF PLANET 5: ERIS (67.781 AU) ---
     let eris_orbit_radius = 67.781 * AU; // 10,139,893,275.0 km
     let eris_orbit_speed = 0.00027; // 0.0018x Earth speed
     let eris_angle = next_orbit_angle();
-    let eris_pos = Vec3::new(eris_orbit_radius * eris_angle.cos(), 0.0, eris_orbit_radius * eris_angle.sin());
+    let eris_pos = Vec3::new(
+        eris_orbit_radius * eris_angle.cos(),
+        0.0,
+        eris_orbit_radius * eris_angle.sin(),
+    );
     let eris_tex: Handle<Image> = asset_server.load("textures/eris.jpg");
     let eris_mesh = meshes.add(create_uv_sphere(1163.0, 192, 96));
     let eris_mat = materials.add(StandardMaterial {
@@ -1157,29 +1264,35 @@ pub fn setup_scene(
         reflectance: 0.20,
         ..default()
     });
-    let eris_entity = commands.spawn((
-        Planet {
-            name: "Eris",
-            index: 13,
-            radius: 1163.0,
-            orbit_radius: eris_orbit_radius,
-            orbit_speed: eris_orbit_speed,
-            orbit_angle: eris_angle,
-            rotation_speed: 0.00278, // 25.90h spin
-            world_pos: eris_pos,
-        },
-        PlanetLod::new(13, false, "", 7.5, eris_tex.clone(), 192, 96),
-        Mesh3d(eris_mesh),
-        MeshMaterial3d(eris_mat),
-        Transform::from_translation(eris_pos),
-    )).id();
+    let eris_entity = commands
+        .spawn((
+            Planet {
+                name: "Eris",
+                index: 13,
+                radius: 1163.0,
+                orbit_radius: eris_orbit_radius,
+                orbit_speed: eris_orbit_speed,
+                orbit_angle: eris_angle,
+                rotation_speed: 0.00278, // 25.90h spin
+                world_pos: eris_pos,
+            },
+            PlanetLod::new(13, false, "", 7.5, eris_tex.clone(), 192, 96),
+            Mesh3d(eris_mesh),
+            MeshMaterial3d(eris_mat),
+            Transform::from_translation(eris_pos),
+        ))
+        .id();
     spawn_planet_area_light(&mut commands, eris_entity, eris_pos, 1163.0);
 
     // --- PLANET APHORA (48.5 AU - SATURN-LIKE PLANET WITH 2 RINGS & POPULATED BY DRAGONS) ---
     let aphora_orbit_radius = 48.5 * AU; // 7,255,496,728.9 km (just outside solar system, close to Makemake)
     let aphora_orbit_speed = 0.00044;
     let aphora_angle = next_orbit_angle();
-    let aphora_pos = Vec3::new(aphora_orbit_radius * aphora_angle.cos(), 0.0, aphora_orbit_radius * aphora_angle.sin());
+    let aphora_pos = Vec3::new(
+        aphora_orbit_radius * aphora_angle.cos(),
+        0.0,
+        aphora_orbit_radius * aphora_angle.sin(),
+    );
     let aphora_tex: Handle<Image> = asset_server.load("textures/aphora.png");
     let aphora_mesh = meshes.add(create_uv_sphere(52000.0, 192, 96));
     let aphora_mat = materials.add(StandardMaterial {
@@ -1259,7 +1372,8 @@ pub fn setup_scene(
     commands.entity(aphora_entity).add_child(ring2_plane);
 
     // Flying Dragons in Aphora's Atmosphere (Scaled proportionally to planet, strictly non-colliding)
-    let dragon_scene_handle = asset_server.load(bevy::gltf::GltfAssetLabel::Scene(0).from_asset("models/dragon.glb"));
+    let dragon_scene_handle =
+        asset_server.load(bevy::gltf::GltfAssetLabel::Scene(0).from_asset("models/dragon.glb"));
     let dragon_configs = [
         (54500.0, 0.08, 0.25, 0.0, 18.0),
         (57000.0, -0.065, -0.35, 1.2, 24.0),
@@ -1366,7 +1480,12 @@ pub fn setup_scene(
         .map(|c| {
             materials.add(StandardMaterial {
                 base_color: *c,
-                emissive: LinearRgba::new(c.to_linear().red * 3.0, c.to_linear().green * 3.0, c.to_linear().blue * 3.0, 1.0),
+                emissive: LinearRgba::new(
+                    c.to_linear().red * 3.0,
+                    c.to_linear().green * 3.0,
+                    c.to_linear().blue * 3.0,
+                    1.0,
+                ),
                 unlit: true,
                 cull_mode: None,
                 double_sided: true,
@@ -1377,7 +1496,11 @@ pub fn setup_scene(
 
     let mut rng_seed: u64 = 987654321;
     let num_stars = 3600;
-    let star_meshes = [star_mesh_small.clone(), star_mesh_medium.clone(), star_mesh_large.clone()];
+    let star_meshes = [
+        star_mesh_small.clone(),
+        star_mesh_medium.clone(),
+        star_mesh_large.clone(),
+    ];
 
     for i in 0..num_stars {
         rng_seed = rng_seed.wrapping_mul(6364136223846793005).wrapping_add(1);
@@ -1386,11 +1509,8 @@ pub fn setup_scene(
         rng_seed = rng_seed.wrapping_mul(6364136223846793005).wrapping_add(1);
         let phi = ((rng_seed as f32 / u64::MAX as f32) * 2.0 - 1.0).acos();
 
-        let dir = Vec3::new(
-            phi.sin() * theta.cos(),
-            phi.sin() * theta.sin(),
-            phi.cos(),
-        ).normalize();
+        let dir =
+            Vec3::new(phi.sin() * theta.cos(), phi.sin() * theta.sin(), phi.cos()).normalize();
 
         rng_seed = rng_seed.wrapping_mul(6364136223846793005).wrapping_add(1);
         let size_scale = 0.8 + (rng_seed as f32 / u64::MAX as f32) * 2.2;
@@ -1418,14 +1538,18 @@ pub fn create_uv_sphere(radius: f32, sectors: u32, stacks: u32) -> Mesh {
         .kind(bevy::render::mesh::SphereKind::Uv { sectors, stacks })
         .build();
 
-    if let Some(VertexAttributeValues::Float32x3(positions)) = mesh.attribute_mut(Mesh::ATTRIBUTE_POSITION) {
+    if let Some(VertexAttributeValues::Float32x3(positions)) =
+        mesh.attribute_mut(Mesh::ATTRIBUTE_POSITION)
+    {
         for p in positions.iter_mut() {
             // Swap Y and Z so the UV sphere polar axis (+Z in Bevy UvSphere) aligns with +Y (Up)
             p.swap(1, 2);
         }
     }
 
-    if let Some(VertexAttributeValues::Float32x3(normals)) = mesh.attribute_mut(Mesh::ATTRIBUTE_NORMAL) {
+    if let Some(VertexAttributeValues::Float32x3(normals)) =
+        mesh.attribute_mut(Mesh::ATTRIBUTE_NORMAL)
+    {
         for n in normals.iter_mut() {
             n.swap(1, 2);
         }
@@ -1434,7 +1558,12 @@ pub fn create_uv_sphere(radius: f32, sectors: u32, stacks: u32) -> Mesh {
     mesh
 }
 
-pub fn create_flat_ring_mesh(inner_radius: f32, outer_radius: f32, sectors: u32, rings: u32) -> Mesh {
+pub fn create_flat_ring_mesh(
+    inner_radius: f32,
+    outer_radius: f32,
+    sectors: u32,
+    rings: u32,
+) -> Mesh {
     let mut positions: Vec<[f32; 3]> = Vec::new();
     let mut normals: Vec<[f32; 3]> = Vec::new();
     let mut uvs: Vec<[f32; 2]> = Vec::new();
@@ -1474,7 +1603,10 @@ pub fn create_flat_ring_mesh(inner_radius: f32, outer_radius: f32, sectors: u32,
         }
     }
 
-    let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
+    let mut mesh = Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::default(),
+    );
     mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
     mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
     mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
@@ -1511,17 +1643,16 @@ pub fn spawn_planet_area_light(
     commands.entity(parent_entity).add_child(light_entity);
 }
 
-#[derive(Component)]
-pub struct LoadingScreenUI;
-
-#[derive(Component)]
-pub struct LoadingTextUI;
-
-pub fn setup_loading_screen(
-    mut commands: Commands,
+/// Kicks off all asset loads in the background when the MainMenu state is entered.
+/// Assets are loaded asynchronously by Bevy's AssetServer while the menu is displayed.
+fn start_background_loading(
     asset_server: Res<AssetServer>,
     mut loading_assets: ResMut<LoadingAssets>,
 ) {
+    // Generate procedural audio files to disk before the asset server tries to load them
+    ensure_engine_hum_file();
+    ensure_ambient_piano_file();
+
     let asset_paths = [
         "audio/engine_hum.wav",
         "audio/ambient_piano.wav",
@@ -1551,6 +1682,7 @@ pub fn setup_loading_screen(
     ];
 
     loading_assets.handles.clear();
+    loading_assets.all_loaded = false;
     for path in asset_paths {
         let untyped = if path.ends_with(".wav") {
             asset_server.load::<AudioSource>(path).untyped()
@@ -1564,87 +1696,37 @@ pub fn setup_loading_screen(
 
     for i in 0..16 {
         let anim_path = format!("textures/sun_anim/frame_{:02}.jpg", i);
-        loading_assets.handles.push(asset_server.load::<Image>(&anim_path).untyped());
+        loading_assets
+            .handles
+            .push(asset_server.load::<Image>(&anim_path).untyped());
     }
-
-    commands.spawn((
-        Camera {
-            order: 100,
-            clear_color: ClearColorConfig::Custom(Color::srgb(0.001, 0.001, 0.003)),
-            ..default()
-        },
-        Camera2d,
-        LoadingScreenUI,
-    ));
-
-    commands
-        .spawn((
-            Node {
-                width: Val::Percent(100.0),
-                height: Val::Percent(100.0),
-                flex_direction: FlexDirection::Column,
-                justify_content: JustifyContent::Center,
-                align_items: AlignItems::Center,
-                row_gap: Val::Px(16.0),
-                ..default()
-            },
-            BackgroundColor(Color::srgba(0.001, 0.001, 0.003, 1.0)),
-            LoadingScreenUI,
-        ))
-        .with_children(|parent| {
-            parent.spawn((
-                Text::new("SPACE EXPLORER - SOLAR SYSTEM SIMULATOR"),
-                TextFont {
-                    font_size: 28.0.into(),
-                    ..default()
-                },
-                TextColor(Color::srgb(0.0, 0.85, 1.0)),
-            ));
-
-            parent.spawn((
-                LoadingTextUI,
-                Text::new("PRELOADING SOLAR SYSTEM RESOURCES (0%)..."),
-                TextFont {
-                    font_size: 16.0.into(),
-                    ..default()
-                },
-                TextColor(Color::srgb(0.8, 0.85, 0.9)),
-            ));
-        });
 }
 
-pub fn check_loading_status(
-    mut commands: Commands,
+/// Polls asset load progress each frame and sets `all_loaded` when every asset is ready.
+pub fn check_background_loading(
     asset_server: Res<AssetServer>,
-    loading_assets: Res<LoadingAssets>,
-    mut next_state: ResMut<NextState<AppState>>,
-    loading_ui_query: Query<Entity, With<LoadingScreenUI>>,
-    mut text_query: Query<&mut Text, With<LoadingTextUI>>,
+    mut loading_assets: ResMut<LoadingAssets>,
 ) {
-    let total = loading_assets.handles.len();
-    if total == 0 {
-        next_state.set(AppState::InGame);
+    if loading_assets.all_loaded {
         return;
     }
-
-    let mut loaded_count = 0;
-    for handle in &loading_assets.handles {
-        let state = asset_server.load_state(handle.id());
-        if matches!(state, bevy::asset::LoadState::Loaded | bevy::asset::LoadState::Failed(_)) {
-            loaded_count += 1;
-        }
+    let total = loading_assets.handles.len();
+    if total == 0 {
+        loading_assets.all_loaded = true;
+        return;
     }
-
-    let pct = (loaded_count as f32 / total as f32) * 100.0;
-    for mut text in &mut text_query {
-        **text = format!("PRELOADING SOLAR SYSTEM RESOURCES: {}/{} ({:.0}%)", loaded_count, total, pct);
-    }
-
+    let loaded_count = loading_assets
+        .handles
+        .iter()
+        .filter(|h| {
+            matches!(
+                asset_server.load_state(h.id()),
+                bevy::asset::LoadState::Loaded | bevy::asset::LoadState::Failed(_)
+            )
+        })
+        .count();
     if loaded_count >= total {
-        for entity in &loading_ui_query {
-            commands.entity(entity).despawn();
-        }
-        next_state.set(AppState::InGame);
+        loading_assets.all_loaded = true;
     }
 }
 
@@ -1652,10 +1734,10 @@ pub struct ScenePlugin;
 
 impl Plugin for ScenePlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(OnEnter(AppState::Loading), setup_loading_screen)
+        app.add_systems(OnEnter(AppState::MainMenu), start_background_loading)
             .add_systems(
                 Update,
-                check_loading_status.run_if(in_state(AppState::Loading)),
+                check_background_loading.run_if(in_state(AppState::MainMenu)),
             )
             .add_systems(OnEnter(AppState::InGame), setup_scene);
     }
@@ -1685,17 +1767,33 @@ mod tests {
         for (p, uv) in positions.iter().zip(uvs.iter()) {
             if (uv[1] - 0.0).abs() < 1e-4 {
                 // North Pole (v=0.0) must map to +Y position [0, +radius, 0]
-                assert!((p[1] - radius).abs() < 1e-4, "North pole v=0.0 must map to +Y position [0, {}, 0], got {:?}", radius, p);
+                assert!(
+                    (p[1] - radius).abs() < 1e-4,
+                    "North pole v=0.0 must map to +Y position [0, {}, 0], got {:?}",
+                    radius,
+                    p
+                );
                 found_north_pole = true;
             } else if (uv[1] - 1.0).abs() < 1e-4 {
                 // South Pole (v=1.0) must map to -Y position [0, -radius, 0]
-                assert!((p[1] + radius).abs() < 1e-4, "South pole v=1.0 must map to -Y position [0, -{}, 0], got {:?}", radius, p);
+                assert!(
+                    (p[1] + radius).abs() < 1e-4,
+                    "South pole v=1.0 must map to -Y position [0, -{}, 0], got {:?}",
+                    radius,
+                    p
+                );
                 found_south_pole = true;
             }
         }
 
-        assert!(found_north_pole, "Sphere mesh must contain North pole vertices (v=0.0)");
-        assert!(found_south_pole, "Sphere mesh must contain South pole vertices (v=1.0)");
+        assert!(
+            found_north_pole,
+            "Sphere mesh must contain North pole vertices (v=0.0)"
+        );
+        assert!(
+            found_south_pole,
+            "Sphere mesh must contain South pole vertices (v=1.0)"
+        );
     }
 
     #[test]
@@ -1714,10 +1812,15 @@ mod tests {
     fn test_initial_ship_spawn_position_facing_earth() {
         let earth_orbit_radius = 1.0 * AU;
         let earth_angle = 0.5 * std::f32::consts::TAU;
-        let earth_pos = Vec3::new(earth_orbit_radius * earth_angle.cos(), 0.0, earth_orbit_radius * earth_angle.sin());
+        let earth_pos = Vec3::new(
+            earth_orbit_radius * earth_angle.cos(),
+            0.0,
+            earth_orbit_radius * earth_angle.sin(),
+        );
 
         let initial_spawn_dist = 2.2 * AU;
-        let initial_spawn_pos = earth_pos.normalize() * initial_spawn_dist + Vec3::new(0.0, 150_000.0, 0.0);
+        let initial_spawn_pos =
+            earth_pos.normalize() * initial_spawn_dist + Vec3::new(0.0, 150_000.0, 0.0);
         let dir_to_earth = (earth_pos - initial_spawn_pos).normalize_or_zero();
 
         let dist_to_sun = initial_spawn_pos.length();
@@ -1747,7 +1850,10 @@ mod tests {
         );
 
         let dragon_model_path = std::path::Path::new("assets/models/dragon.glb");
-        assert!(dragon_model_path.exists(), "dragon.glb model file should exist");
+        assert!(
+            dragon_model_path.exists(),
+            "dragon.glb model file should exist"
+        );
         assert!(
             std::fs::metadata(dragon_model_path).unwrap().len() > 500_000,
             "dragon.glb should be a full 3D model asset"
@@ -1767,6 +1873,9 @@ mod tests {
         assert!(saturn_tex_path.exists(), "saturn.jpg texture must exist");
 
         let saturn_ring_tex_path = std::path::Path::new("assets/textures/saturn_ring.png");
-        assert!(saturn_ring_tex_path.exists(), "saturn_ring.png texture must exist");
+        assert!(
+            saturn_ring_tex_path.exists(),
+            "saturn_ring.png texture must exist"
+        );
     }
 }

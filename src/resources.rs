@@ -3,13 +3,14 @@ use bevy::prelude::*;
 #[derive(States, Debug, Clone, PartialEq, Eq, Hash, Default)]
 pub enum AppState {
     #[default]
-    Loading,
+    MainMenu,
     InGame,
 }
 
 #[derive(Resource, Default)]
 pub struct LoadingAssets {
     pub handles: Vec<UntypedHandle>,
+    pub all_loaded: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -22,12 +23,12 @@ pub enum FlightControlMode {
 
 #[derive(Resource, Default)]
 pub struct FlightState {
-    pub world_pos: Vec3,       // Real physical position in solar system space
-    pub previous_pos: Vec3,    // Previous frame world position for swept collision
+    pub world_pos: Vec3,    // Real physical position in solar system space
+    pub previous_pos: Vec3, // Previous frame world position for swept collision
     pub velocity: Vec3,
     pub angular_velocity: Vec3, // x: yaw, y: pitch, z: roll
-    pub boost_mode: bool,  // Boost mode active state (toggled via Space)
-    pub rapid_decel: bool, // Rapid deceleration state after exiting boost
+    pub boost_mode: bool,       // Boost mode active state (toggled via Space)
+    pub rapid_decel: bool,      // Rapid deceleration state after exiting boost
 }
 
 #[derive(Resource, Default)]

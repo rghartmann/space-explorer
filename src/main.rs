@@ -1,6 +1,7 @@
 mod audio;
 mod components;
 mod flight;
+mod game_state;
 mod hud;
 mod lod;
 mod particles;
@@ -14,6 +15,7 @@ use bevy::winit::WinitSettings;
 
 use crate::audio::AudioPlugin;
 use crate::flight::FlightPlugin;
+use crate::game_state::GameStatePlugin;
 use crate::hud::HudPlugin;
 use crate::lod::PlanetLodPlugin;
 use crate::particles::ParticlePlugin;
@@ -46,6 +48,7 @@ fn main() {
         .init_resource::<LoadingAssets>()
         .add_plugins((
             ScenePlugin,
+            GameStatePlugin,
             FlightPlugin,
             RenderingPlugin,
             HudPlugin,
