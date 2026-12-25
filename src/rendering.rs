@@ -148,6 +148,7 @@ pub fn logarithmic_distance_render_system(
     flight_state: Res<FlightState>,
     ship_query: Query<&Transform, With<Ship>>,
     camera_query: Query<&Transform, (With<PilotCamera>, Without<Ship>)>,
+    planet_nav_state: Option<Res<crate::planetary_nav::PlanetNavState>>,
     mut sun_query: Query<(&Sun, &mut Transform, &mut Visibility), SunRenderQueryFilter>,
     mut planet_query: Query<(&Planet, &mut Transform, &mut Visibility), PlanetRenderQueryFilter>,
     mut moon_query: Query<(&Moon, &mut Transform, &mut Visibility), MoonRenderQueryFilter>,
@@ -178,8 +179,13 @@ pub fn logarithmic_distance_render_system(
 
     // Render Planets
     for (planet, mut transform, mut vis) in &mut planet_query {
-        let (pos, scale, v) =
-            compute_logarithmic_transform(planet.world_pos, cam_pos, planet.radius, 0.015);
+        let (pos, scale, v) = if let Some(ref nav) = planet_nav_state
+            && nav.planet_name == planet.name
+        {
+            (planet.world_pos - cam_pos, Vec3::ONE, Visibility::Inherited)
+        } else {
+            compute_logarithmic_transform(planet.world_pos, cam_pos, planet.radius, 0.015)
+        };
         transform.translation = pos;
         transform.scale = scale;
         *vis = v;
@@ -187,8 +193,13 @@ pub fn logarithmic_distance_render_system(
 
     // Render Moons
     for (moon, mut transform, mut vis) in &mut moon_query {
-        let (pos, scale, v) =
-            compute_logarithmic_transform(moon.world_pos, cam_pos, moon.radius, 0.012);
+        let (pos, scale, v) = if let Some(ref nav) = planet_nav_state
+            && nav.planet_name == moon.name
+        {
+            (moon.world_pos - cam_pos, Vec3::ONE, Visibility::Inherited)
+        } else {
+            compute_logarithmic_transform(moon.world_pos, cam_pos, moon.radius, 0.012)
+        };
         transform.translation = pos;
         transform.scale = scale;
         *vis = v;
@@ -268,13 +279,13 @@ pub fn update_planet_area_lights_system(
 
         let local_sun_dir = parent_rot.inverse() * sun_dir_world;
 
-        // Position light on night-side opposite to sun to act as soft night-side fill/bounce light
+        // Position light on night-side opposite to sun to act as subtle starlight/space bounce fill
         transform.translation = -local_sun_dir * (planet_radius * 2.5);
 
-        light.radius = planet_radius * 1.5;
-        light.range = planet_radius * 8.0;
-        light.intensity = planet_radius * 25.0;
-        light.color = Color::srgb(0.75, 0.82, 0.95);
+        light.radius = planet_radius * 1.2;
+        light.range = planet_radius * 4.0;
+        light.intensity = planet_radius * 0.08;
+        light.color = Color::srgb(0.06, 0.08, 0.12);
     }
 }
 
@@ -357,10 +368,10 @@ mod tests {
         let fill_light_pos = -local_sun_dir * (radius * 2.5); // Points to (+1.0, 0.0, 0.0) * radius * 2.5
         assert_eq!(fill_light_pos, Vec3::new(radius * 2.5, 0.0, 0.0));
 
-        let intensity = radius * 25.0;
+        let intensity = radius * 0.08;
         assert!(
             intensity > 0.0,
-            "Fill light intensity must be active for night side rendering"
+            "Fill light intensity must be subtle and active for night side rendering"
         );
     }
 }

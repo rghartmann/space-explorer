@@ -259,6 +259,7 @@ fn update_fade_overlay(
 // Loading Status (updates the progress text and Start Game label on the menu)
 // ---------------------------------------------------------------------------
 
+#[allow(clippy::type_complexity)]
 fn update_loading_status_text(
     loading_assets: Res<LoadingAssets>,
     asset_server: Res<AssetServer>,

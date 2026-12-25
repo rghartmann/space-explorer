@@ -18,23 +18,35 @@ pub enum FlightControlMode {
     #[default]
     Manual,
     AutopilotTransit,
-    AutopilotArrived,
+    PlanetaryNav,
 }
 
 #[derive(Resource, Default)]
 pub struct FlightState {
-    pub world_pos: Vec3,    // Real physical position in solar system space
-    pub previous_pos: Vec3, // Previous frame world position for swept collision
+    pub world_pos: Vec3,        // Real physical position in solar system space
+    pub previous_pos: Vec3,     // Previous frame world position for swept collision
     pub velocity: Vec3,
     pub angular_velocity: Vec3, // x: yaw, y: pitch, z: roll
     pub boost_mode: bool,       // Boost mode active state (toggled via Space)
     pub rapid_decel: bool,      // Rapid deceleration state after exiting boost
+    pub accel_active: bool,     // Forward acceleration toggle (W)
+    pub decel_active: bool,     // Deceleration toggle (S)
+    pub land_active: bool,      // Land / Navigation inward acceleration toggle (L)
+    pub orbit_active: bool,     // Orbit / Navigation outward acceleration toggle (O)
+}
+
+impl FlightState {
+    pub fn reset_toggles(&mut self) {
+        self.accel_active = false;
+        self.decel_active = false;
+        self.land_active = false;
+        self.orbit_active = false;
+    }
 }
 
 #[derive(Resource, Default)]
 pub struct AutoPilotState {
     pub active: bool,
-    pub arrived: bool, // True when reached arrival boundary and following planet until undock
     pub destination_index: Option<usize>,
     pub destination_name: &'static str,
     pub prev_destination_pos: Option<Vec3>,
@@ -45,11 +57,7 @@ pub struct AutoPilotState {
 impl AutoPilotState {
     pub fn mode(&self) -> FlightControlMode {
         if self.active {
-            if self.arrived {
-                FlightControlMode::AutopilotArrived
-            } else {
-                FlightControlMode::AutopilotTransit
-            }
+            FlightControlMode::AutopilotTransit
         } else {
             FlightControlMode::Manual
         }
@@ -61,7 +69,6 @@ impl AutoPilotState {
 
     pub fn reset_all(&mut self) {
         self.active = false;
-        self.arrived = false;
         self.aligned = false;
         self.destination_index = None;
         self.destination_name = "";

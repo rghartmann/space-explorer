@@ -9,7 +9,6 @@ use bevy::{
 
 use crate::audio::{ensure_ambient_piano_file, ensure_engine_hum_file};
 use crate::components::*;
-use crate::lod::PlanetLod;
 use crate::resources::{AppState, FlightState, LoadingAssets};
 
 pub fn setup_scene(
@@ -47,7 +46,7 @@ pub fn setup_scene(
         ))
         .with_children(|parent| {
             parent.spawn((
-                Text::new("FLIGHT CONTROLS: W/S (Accel/Decel) | MOUSE / ARROWS / A-D (Pitch/Yaw) | Q-E / Z-X (Roll) | SPACE (Warp Boost) | M (Autopilot Menu) | ESC (Exit)"),
+                Text::new("FLIGHT CONTROLS: W (Accel) | S (Decel) | L (Land) | O (Orbit) | X (All Stop) | MOUSE/ARROWS (Pitch/Yaw) | Q-E (Roll) | M (Menu) | ESC (Exit)"),
                 TextFont {
                     font_size: 11.5.into(),
                     ..default()
@@ -57,7 +56,7 @@ pub fn setup_scene(
 
             parent.spawn((
                 AutoPilotHudText,
-                Text::new("FLIGHT STATUS: MANUAL CONTROL | SPEED: 0 km/s | PRESS [M] FOR AUTOPILOT MENU | PRESS SPACE TO CANCEL AP"),
+                Text::new("FLIGHT: MANUAL | SPEED: 0 km/s | THRUST: OFF | W: ACCEL | S: DECEL | L: LAND | O: ORBIT | X: STOP | [M]: AUTOPILOT MENU"),
                 TextFont {
                     font_size: 13.0.into(),
                     ..default()
@@ -100,7 +99,7 @@ pub fn setup_scene(
                 TextColor(Color::srgb(1.0, 0.7, 0.1)),
             ));
             parent.spawn((
-                Text::new("Press [SPACE] to Undock / Cancel"),
+                Text::new("Press [SPACE] to Cancel Autopilot"),
                 TextFont {
                     font_size: 12.0.into(),
                     ..default()
@@ -354,9 +353,9 @@ pub fn setup_scene(
     let ship_light = commands
         .spawn((
             PointLight {
-                intensity: 1_200.0,
+                intensity: 1_500.0,
                 color: Color::srgb(0.9, 0.95, 1.0),
-                range: 12.0,
+                range: 15.0,
                 shadow_maps_enabled: false,
                 ..default()
             },
@@ -365,10 +364,10 @@ pub fn setup_scene(
         .id();
     commands.entity(ship_entity).add_child(ship_light);
 
-    // Ambient Fill Light for deep space (Subtle & Dramatic Night-side Surface Visibility)
+    // Subtle Deep-Space Cosmic Ambient Light (Starlight baseline, keeping shadows rich and deep)
     commands.spawn(AmbientLight {
-        color: Color::srgba(0.36, 0.40, 0.48, 1.0),
-        brightness: 3.8,
+        color: Color::srgb(0.04, 0.05, 0.08),
+        brightness: 0.10,
         affects_lightmapped_meshes: false,
     });
 
@@ -376,8 +375,8 @@ pub fn setup_scene(
     commands.spawn((
         SunDirectionalLight,
         DirectionalLight {
-            color: Color::srgb(1.0, 0.97, 0.92),
-            illuminance: 14_000.0,
+            color: Color::srgb(1.0, 0.98, 0.94),
+            illuminance: 35_000.0,
             shadow_maps_enabled: false,
             contact_shadows_enabled: false,
             ..default()
@@ -471,9 +470,8 @@ pub fn setup_scene(
     let mercury_mat = materials.add(StandardMaterial {
         base_color: Color::srgb(0.75, 0.75, 0.75),
         base_color_texture: Some(mercury_tex.clone()),
-        emissive: LinearRgba::new(0.05, 0.05, 0.05, 0.0),
-        perceptual_roughness: 0.85,
-        reflectance: 0.12,
+        perceptual_roughness: 0.88,
+        reflectance: 0.06,
         ..default()
     });
     let mercury_entity = commands
@@ -488,7 +486,6 @@ pub fn setup_scene(
                 rotation_speed: 0.00005, // 58.65d spin
                 world_pos: mercury_pos,
             },
-            PlanetLod::new(1, false, "", 18.0, mercury_tex.clone(), 192, 96),
             Mesh3d(mercury_mesh),
             MeshMaterial3d(mercury_mat),
             Transform::from_translation(mercury_pos),
@@ -510,9 +507,8 @@ pub fn setup_scene(
     let venus_mat = materials.add(StandardMaterial {
         base_color: Color::srgb(0.88, 0.84, 0.75),
         base_color_texture: Some(venus_tex.clone()),
-        emissive: LinearRgba::new(0.09, 0.08, 0.07, 0.0),
-        perceptual_roughness: 0.70,
-        reflectance: 0.25,
+        perceptual_roughness: 0.58,
+        reflectance: 0.65,
         ..default()
     });
     let venus_entity = commands
@@ -527,7 +523,6 @@ pub fn setup_scene(
                 rotation_speed: -0.00001, // Retrograde spin (243d)
                 world_pos: venus_pos,
             },
-            PlanetLod::new(2, false, "", 22.0, venus_tex.clone(), 192, 96),
             Mesh3d(venus_mesh),
             MeshMaterial3d(venus_mat),
             Transform::from_translation(venus_pos),
@@ -541,10 +536,9 @@ pub fn setup_scene(
     let earth_mat = materials.add(StandardMaterial {
         base_color: Color::srgb(0.85, 0.85, 0.88),
         base_color_texture: Some(earth_tex.clone()),
-        emissive: LinearRgba::new(0.08, 0.09, 0.11, 0.0),
-        perceptual_roughness: 0.65,
-        metallic: 0.02,
-        reflectance: 0.20,
+        perceptual_roughness: 0.55,
+        metallic: 0.0,
+        reflectance: 0.16,
         ..default()
     });
     let earth_entity = commands
@@ -559,7 +553,6 @@ pub fn setup_scene(
                 rotation_speed: 0.002, // 24h spin
                 world_pos: earth_pos,
             },
-            PlanetLod::new(3, false, "", 25.0, earth_tex.clone(), 192, 96),
             Mesh3d(earth_mesh),
             MeshMaterial3d(earth_mat),
             Transform::from_translation(earth_pos),
@@ -567,12 +560,13 @@ pub fn setup_scene(
         .id();
     spawn_planet_area_light(&mut commands, earth_entity, earth_pos, 6371.0);
 
-    // Earth's Atmosphere Layer (Glow Shell)
+    // Earth's Atmosphere Layer (Glow Shell - Lit PBR scatter blending)
     let earth_atmo_mesh = meshes.add(create_uv_sphere(6471.0, 64, 32));
     let earth_atmo_mat = materials.add(StandardMaterial {
-        base_color: Color::srgba(0.2, 0.5, 1.0, 0.18),
+        base_color: Color::srgba(0.2, 0.5, 1.0, 0.15),
         alpha_mode: AlphaMode::Blend,
-        unlit: true,
+        cull_mode: None,
+        perceptual_roughness: 0.70,
         ..default()
     });
     let earth_atmo_entity = commands
@@ -599,9 +593,8 @@ pub fn setup_scene(
     let moon_mat = materials.add(StandardMaterial {
         base_color: Color::srgb(0.75, 0.75, 0.75),
         base_color_texture: Some(moon_tex.clone()),
-        emissive: LinearRgba::new(0.05, 0.05, 0.05, 0.0),
-        perceptual_roughness: 0.85,
-        reflectance: 0.12,
+        perceptual_roughness: 0.90,
+        reflectance: 0.06,
         ..default()
     });
     let moon_entity = commands
@@ -616,7 +609,6 @@ pub fn setup_scene(
                 rotation_speed: 0.0547, // Synchronous rotation
                 world_pos: moon_pos,
             },
-            PlanetLod::new(3, true, "Moon", 12.0, moon_tex.clone(), 96, 48),
             Mesh3d(moon_mesh),
             MeshMaterial3d(moon_mat),
             Transform::from_translation(moon_pos),
@@ -636,10 +628,9 @@ pub fn setup_scene(
     let mars_tex: Handle<Image> = asset_server.load("textures/mars.jpg");
     let mars_mesh = meshes.add(create_uv_sphere(3389.5, 192, 96));
     let mars_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.75, 0.65, 0.55),
+        base_color: Color::srgb(0.78, 0.62, 0.50),
         base_color_texture: Some(mars_tex.clone()),
-        emissive: LinearRgba::new(0.06, 0.05, 0.04, 0.0),
-        perceptual_roughness: 0.80,
+        perceptual_roughness: 0.82,
         reflectance: 0.12,
         ..default()
     });
@@ -655,7 +646,6 @@ pub fn setup_scene(
                 rotation_speed: 0.0019, // 24.6h spin
                 world_pos: mars_pos,
             },
-            PlanetLod::new(4, false, "", 20.0, mars_tex.clone(), 192, 96),
             Mesh3d(mars_mesh),
             MeshMaterial3d(mars_mat),
             Transform::from_translation(mars_pos),
@@ -677,9 +667,8 @@ pub fn setup_scene(
     let ceres_mat = materials.add(StandardMaterial {
         base_color: Color::srgb(0.75, 0.75, 0.75),
         base_color_texture: Some(ceres_tex.clone()),
-        emissive: LinearRgba::new(0.05, 0.05, 0.05, 0.0),
-        perceptual_roughness: 0.85,
-        reflectance: 0.12,
+        perceptual_roughness: 0.90,
+        reflectance: 0.06,
         ..default()
     });
     let ceres_entity = commands
@@ -694,7 +683,6 @@ pub fn setup_scene(
                 rotation_speed: 0.005, // 9h spin
                 world_pos: ceres_pos,
             },
-            PlanetLod::new(10, false, "", 8.0, ceres_tex.clone(), 96, 48),
             Mesh3d(ceres_mesh),
             MeshMaterial3d(ceres_mat),
             Transform::from_translation(ceres_pos).with_scale(Vec3::new(1.0, 0.923, 1.0)),
@@ -706,8 +694,8 @@ pub fn setup_scene(
     let asteroid_tex: Handle<Image> = asset_server.load("textures/asteroid.jpg");
     let asteroid_base_mat = materials.add(StandardMaterial {
         base_color_texture: Some(asteroid_tex.clone()),
-        perceptual_roughness: 0.95,
-        reflectance: 0.08,
+        perceptual_roughness: 0.92,
+        reflectance: 0.05,
         ..default()
     });
 
@@ -792,9 +780,8 @@ pub fn setup_scene(
     let jupiter_mat = materials.add(StandardMaterial {
         base_color: Color::srgb(0.88, 0.84, 0.78),
         base_color_texture: Some(jupiter_tex.clone()),
-        emissive: LinearRgba::new(0.09, 0.08, 0.07, 0.0),
-        perceptual_roughness: 0.70,
-        reflectance: 0.22,
+        perceptual_roughness: 0.65,
+        reflectance: 0.35,
         ..default()
     });
     let jupiter_entity = commands
@@ -809,7 +796,6 @@ pub fn setup_scene(
                 rotation_speed: 0.00726, // 9.92h fast spin
                 world_pos: jupiter_pos,
             },
-            PlanetLod::new(5, false, "", 40.0, jupiter_tex.clone(), 192, 96),
             Mesh3d(jupiter_mesh),
             MeshMaterial3d(jupiter_mat),
             Transform::from_translation(jupiter_pos).with_scale(Vec3::new(1.0, 0.935, 1.0)), // Oblate Spheroid (f=0.0649)
@@ -830,9 +816,8 @@ pub fn setup_scene(
     let io_mesh = meshes.add(create_uv_sphere(1821.6, 192, 96));
     let io_mat = materials.add(StandardMaterial {
         base_color: Color::srgb(0.90, 0.85, 0.25),
-        emissive: LinearRgba::new(0.09, 0.08, 0.03, 0.0),
-        perceptual_roughness: 0.65,
-        reflectance: 0.22,
+        perceptual_roughness: 0.72,
+        reflectance: 0.20,
         ..default()
     });
     let io_entity = commands
@@ -847,7 +832,6 @@ pub fn setup_scene(
                 rotation_speed: 0.00169, // Tidally locked
                 world_pos: io_pos,
             },
-            PlanetLod::new(5, true, "Io", 11.25, jupiter_tex.clone(), 192, 96),
             Mesh3d(io_mesh),
             MeshMaterial3d(io_mat),
             Transform::from_translation(io_pos),
@@ -868,9 +852,8 @@ pub fn setup_scene(
     let europa_mesh = meshes.add(create_uv_sphere(1560.8, 192, 96));
     let europa_mat = materials.add(StandardMaterial {
         base_color: Color::srgb(0.90, 0.92, 0.96),
-        emissive: LinearRgba::new(0.09, 0.09, 0.11, 0.0),
-        perceptual_roughness: 0.60,
-        reflectance: 0.28,
+        perceptual_roughness: 0.45,
+        reflectance: 0.50,
         ..default()
     });
     let europa_entity = commands
@@ -885,7 +868,6 @@ pub fn setup_scene(
                 rotation_speed: 0.00084, // Tidally locked
                 world_pos: europa_pos,
             },
-            PlanetLod::new(5, true, "Europa", 8.75, jupiter_tex.clone(), 192, 96),
             Mesh3d(europa_mesh),
             MeshMaterial3d(europa_mat),
             Transform::from_translation(europa_pos),
@@ -907,9 +889,8 @@ pub fn setup_scene(
     let saturn_mat = materials.add(StandardMaterial {
         base_color: Color::srgb(0.88, 0.82, 0.74),
         base_color_texture: Some(saturn_tex.clone()),
-        emissive: LinearRgba::new(0.08, 0.07, 0.06, 0.0),
-        perceptual_roughness: 0.68,
-        reflectance: 0.22,
+        perceptual_roughness: 0.65,
+        reflectance: 0.35,
         ..default()
     });
     let saturn_entity = commands
@@ -924,7 +905,6 @@ pub fn setup_scene(
                 rotation_speed: 0.00683, // 10.55h spin
                 world_pos: saturn_pos,
             },
-            PlanetLod::new(6, false, "", 35.0, saturn_tex.clone(), 192, 96),
             Mesh3d(saturn_mesh),
             MeshMaterial3d(saturn_mat),
             Transform::from_translation(saturn_pos).with_scale(Vec3::new(1.0, 0.902, 1.0)), // Oblate Spheroid (f=0.0980)
@@ -932,14 +912,13 @@ pub fn setup_scene(
         .id();
     spawn_planet_area_light(&mut commands, saturn_entity, saturn_pos, 58232.0);
 
-    // Saturn Atmospheric Limb & Ringshine Aura (Photorealistic Subtle Glow & Night-side Limb Scatter)
+    // Saturn Atmospheric Limb & Ringshine Aura (Photorealistic Lit PBR scatter blending)
     let saturn_atmo_mesh = meshes.add(create_uv_sphere(59500.0, 96, 48));
     let saturn_atmo_mat = materials.add(StandardMaterial {
-        base_color: Color::srgba(0.85, 0.75, 0.45, 0.12),
-        emissive: LinearRgba::new(0.8, 0.65, 0.3, 0.12),
-        alpha_mode: AlphaMode::Add,
-        unlit: true,
+        base_color: Color::srgba(0.85, 0.75, 0.45, 0.10),
+        alpha_mode: AlphaMode::Blend,
         cull_mode: None,
+        perceptual_roughness: 0.70,
         ..default()
     });
     let saturn_atmo_entity = commands
@@ -951,17 +930,17 @@ pub fn setup_scene(
         .id();
     commands.entity(saturn_entity).add_child(saturn_atmo_entity);
 
-    // Saturn Ring System (Transparent 2D Ring Plane Disk with Radial Texture: Real 74,500 km to 136,775 km boundary)
+    // Saturn Ring System (Translucent 2D Ring Plane Disk with Radial Texture: Real 74,500 km to 136,775 km boundary)
     let saturn_ring_tex: Handle<Image> = asset_server.load("textures/saturn_ring.png");
     let ring_plane_mesh = meshes.add(create_flat_ring_mesh(74500.0, 136775.0, 256, 16));
     let ring_mat = materials.add(StandardMaterial {
-        base_color: Color::srgba(0.48, 0.44, 0.38, 0.85),
+        base_color: Color::srgba(0.85, 0.80, 0.72, 0.65),
         base_color_texture: Some(saturn_ring_tex.clone()),
         alpha_mode: AlphaMode::Blend,
         cull_mode: None,
         double_sided: true,
-        perceptual_roughness: 0.70,
-        reflectance: 0.20,
+        perceptual_roughness: 0.50,
+        reflectance: 0.35,
         ..default()
     });
 
@@ -1026,9 +1005,8 @@ pub fn setup_scene(
     let uranus_mat = materials.add(StandardMaterial {
         base_color: Color::srgb(0.75, 0.88, 0.90),
         base_color_texture: Some(uranus_tex.clone()),
-        emissive: LinearRgba::new(0.07, 0.08, 0.09, 0.0),
-        perceptual_roughness: 0.75,
-        reflectance: 0.15,
+        perceptual_roughness: 0.65,
+        reflectance: 0.35,
         ..default()
     });
     let uranus_entity = commands
@@ -1043,7 +1021,6 @@ pub fn setup_scene(
                 rotation_speed: -0.00418, // Retrograde spin 17.24h
                 world_pos: uranus_pos,
             },
-            PlanetLod::new(7, false, "", 20.0, uranus_tex.clone(), 192, 96),
             Mesh3d(uranus_mesh),
             MeshMaterial3d(uranus_mat),
             Transform::from_translation(uranus_pos).with_scale(Vec3::new(1.0, 0.977, 1.0)),
@@ -1065,9 +1042,8 @@ pub fn setup_scene(
     let neptune_mat = materials.add(StandardMaterial {
         base_color: Color::srgb(0.70, 0.80, 0.95),
         base_color_texture: Some(neptune_tex.clone()),
-        emissive: LinearRgba::new(0.06, 0.07, 0.09, 0.0),
-        perceptual_roughness: 0.75,
-        reflectance: 0.15,
+        perceptual_roughness: 0.65,
+        reflectance: 0.35,
         ..default()
     });
     let neptune_entity = commands
@@ -1082,7 +1058,6 @@ pub fn setup_scene(
                 rotation_speed: 0.00447, // 16.11h spin
                 world_pos: neptune_pos,
             },
-            PlanetLod::new(8, false, "", 20.0, neptune_tex.clone(), 192, 96),
             Mesh3d(neptune_mesh),
             MeshMaterial3d(neptune_mat),
             Transform::from_translation(neptune_pos).with_scale(Vec3::new(1.0, 0.983, 1.0)),
@@ -1104,9 +1079,8 @@ pub fn setup_scene(
     let pluto_mat = materials.add(StandardMaterial {
         base_color: Color::srgb(0.78, 0.75, 0.72),
         base_color_texture: Some(pluto_tex.clone()),
-        emissive: LinearRgba::new(0.05, 0.05, 0.05, 0.0),
-        perceptual_roughness: 0.80,
-        reflectance: 0.12,
+        perceptual_roughness: 0.85,
+        reflectance: 0.10,
         ..default()
     });
     let pluto_entity = commands
@@ -1121,7 +1095,6 @@ pub fn setup_scene(
                 rotation_speed: 0.00047, // 6.39d spin
                 world_pos: pluto_pos,
             },
-            PlanetLod::new(9, false, "", 10.0, pluto_tex.clone(), 192, 96),
             Mesh3d(pluto_mesh),
             MeshMaterial3d(pluto_mat),
             Transform::from_translation(pluto_pos),
@@ -1142,9 +1115,8 @@ pub fn setup_scene(
     let charon_mesh = meshes.add(create_uv_sphere(606.0, 192, 96));
     let charon_mat = materials.add(StandardMaterial {
         base_color: Color::srgb(0.75, 0.73, 0.70),
-        emissive: LinearRgba::new(0.05, 0.05, 0.05, 0.0),
-        perceptual_roughness: 0.85,
-        reflectance: 0.12,
+        perceptual_roughness: 0.88,
+        reflectance: 0.08,
         ..default()
     });
     let charon_entity = commands
@@ -1159,7 +1131,6 @@ pub fn setup_scene(
                 rotation_speed: 0.00047, // Tidally locked
                 world_pos: charon_pos,
             },
-            PlanetLod::new(9, true, "Charon", 6.25, pluto_tex.clone(), 192, 96),
             Mesh3d(charon_mesh),
             MeshMaterial3d(charon_mat),
             Transform::from_translation(charon_pos),
@@ -1181,9 +1152,8 @@ pub fn setup_scene(
     let haumea_mat = materials.add(StandardMaterial {
         base_color: Color::srgb(0.85, 0.85, 0.85),
         base_color_texture: Some(haumea_tex.clone()),
-        emissive: LinearRgba::new(0.06, 0.06, 0.06, 0.0),
         perceptual_roughness: 0.70,
-        reflectance: 0.20,
+        reflectance: 0.30,
         ..default()
     });
     let haumea_entity = commands
@@ -1198,7 +1168,6 @@ pub fn setup_scene(
                 rotation_speed: 0.01840, // Ultra-fast 3.91h spin!
                 world_pos: haumea_pos,
             },
-            PlanetLod::new(11, false, "", 8.75, haumea_tex.clone(), 192, 96),
             Mesh3d(haumea_mesh),
             MeshMaterial3d(haumea_mat),
             Transform::from_translation(haumea_pos).with_scale(Vec3::new(1.35, 0.85, 1.0)), // Triaxial Ellipsoid (1,050 x 840 x 537 km)
@@ -1220,8 +1189,7 @@ pub fn setup_scene(
     let makemake_mat = materials.add(StandardMaterial {
         base_color: Color::srgb(0.85, 0.85, 0.85),
         base_color_texture: Some(makemake_tex.clone()),
-        emissive: LinearRgba::new(0.06, 0.06, 0.06, 0.0),
-        perceptual_roughness: 0.70,
+        perceptual_roughness: 0.75,
         reflectance: 0.20,
         ..default()
     });
@@ -1237,7 +1205,6 @@ pub fn setup_scene(
                 rotation_speed: 0.00320, // 22.48h spin
                 world_pos: makemake_pos,
             },
-            PlanetLod::new(12, false, "", 7.5, makemake_tex.clone(), 192, 96),
             Mesh3d(makemake_mesh),
             MeshMaterial3d(makemake_mat),
             Transform::from_translation(makemake_pos),
@@ -1259,9 +1226,8 @@ pub fn setup_scene(
     let eris_mat = materials.add(StandardMaterial {
         base_color: Color::srgb(0.85, 0.85, 0.85),
         base_color_texture: Some(eris_tex.clone()),
-        emissive: LinearRgba::new(0.06, 0.06, 0.06, 0.0),
-        perceptual_roughness: 0.70,
-        reflectance: 0.20,
+        perceptual_roughness: 0.60,
+        reflectance: 0.45,
         ..default()
     });
     let eris_entity = commands
@@ -1276,7 +1242,6 @@ pub fn setup_scene(
                 rotation_speed: 0.00278, // 25.90h spin
                 world_pos: eris_pos,
             },
-            PlanetLod::new(13, false, "", 7.5, eris_tex.clone(), 192, 96),
             Mesh3d(eris_mesh),
             MeshMaterial3d(eris_mat),
             Transform::from_translation(eris_pos),
@@ -1298,9 +1263,8 @@ pub fn setup_scene(
     let aphora_mat = materials.add(StandardMaterial {
         base_color: Color::srgb(0.92, 0.86, 0.96),
         base_color_texture: Some(aphora_tex.clone()),
-        emissive: LinearRgba::new(0.09, 0.07, 0.10, 0.0),
-        perceptual_roughness: 0.75,
-        reflectance: 0.18,
+        perceptual_roughness: 0.65,
+        reflectance: 0.35,
         ..default()
     });
 
@@ -1316,7 +1280,6 @@ pub fn setup_scene(
                 rotation_speed: 0.0075,
                 world_pos: aphora_pos,
             },
-            PlanetLod::new(99, false, "", 30.0, aphora_tex.clone(), 192, 96),
             Mesh3d(aphora_mesh),
             MeshMaterial3d(aphora_mat),
             Transform::from_translation(aphora_pos).with_scale(Vec3::new(1.0, 0.91, 1.0)),
@@ -1324,20 +1287,20 @@ pub fn setup_scene(
         .id();
     spawn_planet_area_light(&mut commands, aphora_entity, aphora_pos, 52000.0);
 
-    // Aphora 2 Ring System (Saturn-like with 2 distinct rings in pink and purple tones)
+    // Aphora 2 Ring System (Saturn-like with 2 distinct translucent rings in pink and purple tones)
     let ring_tilt = Quat::from_rotation_x(0.40);
 
     // Ring 1 (Inner Ring: 68,000 km to 98,000 km, Hot Pink/Magenta)
     let aphora_ring1_tex: Handle<Image> = asset_server.load("textures/aphora_ring1.png");
     let ring1_mesh = meshes.add(create_flat_ring_mesh(68000.0, 98000.0, 256, 16));
     let ring1_mat = materials.add(StandardMaterial {
-        base_color: Color::srgba(1.0, 0.8, 0.95, 0.90),
+        base_color: Color::srgba(1.0, 0.65, 0.85, 0.60),
         base_color_texture: Some(aphora_ring1_tex),
         alpha_mode: AlphaMode::Blend,
         cull_mode: None,
         double_sided: true,
-        perceptual_roughness: 0.8,
-        reflectance: 0.1,
+        perceptual_roughness: 0.50,
+        reflectance: 0.30,
         ..default()
     });
     let ring1_plane = commands
@@ -1353,13 +1316,13 @@ pub fn setup_scene(
     let aphora_ring2_tex: Handle<Image> = asset_server.load("textures/aphora_ring2.png");
     let ring2_mesh = meshes.add(create_flat_ring_mesh(104000.0, 135000.0, 256, 16));
     let ring2_mat = materials.add(StandardMaterial {
-        base_color: Color::srgba(0.9, 0.7, 1.0, 0.85),
+        base_color: Color::srgba(0.75, 0.55, 0.95, 0.55),
         base_color_texture: Some(aphora_ring2_tex),
         alpha_mode: AlphaMode::Blend,
         cull_mode: None,
         double_sided: true,
-        perceptual_roughness: 0.8,
-        reflectance: 0.1,
+        perceptual_roughness: 0.50,
+        reflectance: 0.30,
         ..default()
     });
     let ring2_plane = commands

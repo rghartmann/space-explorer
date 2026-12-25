@@ -216,7 +216,11 @@ pub fn thruster_particle_system(
     let is_boosting = flight_state.boost_mode;
     let speed = flight_state.velocity.length();
     let is_moving = speed > 0.1;
-    let is_accelerating = keyboard.pressed(KeyCode::KeyW) || autopilot.active;
+    let is_accelerating = flight_state.accel_active
+        || flight_state.land_active
+        || flight_state.orbit_active
+        || keyboard.pressed(KeyCode::KeyW)
+        || autopilot.active;
 
     if !is_boosting && !is_moving && !is_accelerating {
         for (_, mut light) in &mut light_query {
@@ -226,7 +230,7 @@ pub fn thruster_particle_system(
     }
 
     let speed_cap = crate::flight::MAX_SPEED_CAP;
-    let speed_factor = (speed / crate::flight::STANDARD_MAX_SPEED).clamp(0.1, 1.0);
+    let speed_factor = (speed / crate::flight::MANUAL_MAX_SPEED_SPACE).clamp(0.1, 1.0);
     let boost_factor = (speed / speed_cap).clamp(0.0, 1.0);
 
     // Dynamic light intensities and colors for thruster nozzles

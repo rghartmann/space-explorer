@@ -2,12 +2,16 @@ mod audio;
 mod components;
 mod flight;
 mod game_state;
+mod gas_clouds;
 mod hud;
-mod lod;
 mod particles;
+mod planet_noise;
+mod planetary_nav;
+mod procedural_tiles;
 mod rendering;
 mod resources;
 mod scene;
+mod terrain_bridge;
 
 use bevy::prelude::*;
 use bevy::window::WindowMode;
@@ -17,8 +21,8 @@ use crate::audio::AudioPlugin;
 use crate::flight::FlightPlugin;
 use crate::game_state::GameStatePlugin;
 use crate::hud::HudPlugin;
-use crate::lod::PlanetLodPlugin;
 use crate::particles::ParticlePlugin;
+use crate::planetary_nav::PlanetaryNavPlugin;
 use crate::rendering::RenderingPlugin;
 use crate::resources::{AppState, AutoPilotState, FlightState, LoadingAssets};
 use crate::scene::ScenePlugin;
@@ -54,7 +58,7 @@ fn main() {
             HudPlugin,
             AudioPlugin,
             ParticlePlugin,
-            PlanetLodPlugin,
+            PlanetaryNavPlugin,
         ))
         .run();
 }

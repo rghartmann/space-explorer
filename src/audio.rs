@@ -126,8 +126,13 @@ pub fn engine_sound_system(
     let max_speed = 7000.0;
     let speed_ratio = (speed / max_speed).clamp(0.0, 1.0);
 
-    let is_boosting = keyboard.pressed(KeyCode::ShiftLeft) || keyboard.pressed(KeyCode::ShiftRight);
-    let thrust_boost = if is_boosting { 0.5 } else { 0.0 };
+    let is_thrusting = flight_state.accel_active
+        || flight_state.land_active
+        || flight_state.orbit_active
+        || keyboard.pressed(KeyCode::KeyW)
+        || keyboard.pressed(KeyCode::ShiftLeft)
+        || keyboard.pressed(KeyCode::ShiftRight);
+    let thrust_boost = if is_thrusting { 0.35 } else { 0.0 };
 
     let target_pitch = 0.85 + (speed_ratio * 0.95) + thrust_boost;
     let target_volume = 0.15 + (speed_ratio * 0.20) + (thrust_boost * 0.08);
