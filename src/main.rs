@@ -1,17 +1,16 @@
 mod audio;
+#[cfg(feature = "autoplay")]
+mod autoplay;
 mod components;
+mod display;
 mod flight;
 mod game_state;
-mod gas_clouds;
 mod hud;
 mod particles;
-mod planet_noise;
-mod planetary_nav;
-mod procedural_tiles;
 mod rendering;
 mod resources;
 mod scene;
-mod terrain_bridge;
+mod surface;
 
 use bevy::prelude::*;
 use bevy::window::WindowMode;
@@ -22,13 +21,14 @@ use crate::flight::FlightPlugin;
 use crate::game_state::GameStatePlugin;
 use crate::hud::HudPlugin;
 use crate::particles::ParticlePlugin;
-use crate::planetary_nav::PlanetaryNavPlugin;
 use crate::rendering::RenderingPlugin;
 use crate::resources::{AppState, AutoPilotState, FlightState, LoadingAssets};
 use crate::scene::ScenePlugin;
+use crate::surface::SurfacePlugin;
 
 fn main() {
-    App::new()
+    let mut app = App::new();
+    app
         .insert_resource(ClearColor(Color::srgb(0.001, 0.001, 0.003)))
         .insert_resource(WinitSettings {
             focused_mode: bevy::winit::UpdateMode::reactive_low_power(
@@ -41,7 +41,12 @@ fn main() {
         .add_plugins(DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window {
                 title: "Space Explorer - Solar System Exploration & Auto-Pilot".into(),
-                mode: WindowMode::BorderlessFullscreen(MonitorSelection::Primary),
+                mode: if cfg!(feature = "autoplay") {
+                    WindowMode::Windowed
+                } else {
+                    WindowMode::BorderlessFullscreen(MonitorSelection::Primary)
+                },
+                focused: !cfg!(feature = "autoplay"),
                 ..default()
             }),
             ..default()
@@ -58,7 +63,17 @@ fn main() {
             HudPlugin,
             AudioPlugin,
             ParticlePlugin,
-            PlanetaryNavPlugin,
-        ))
-        .run();
+            SurfacePlugin,
+            display::DisplayPlugin,
+        ));
+    #[cfg(feature = "autoplay")]
+    app.add_plugins(autoplay::AutoplayPlugin);
+
+    // Friendly rounded lettering for all text (SIL Open Font License).
+    if let Ok(font) = std::fs::read(surface::load::asset_dir().join("fonts/Nunito.ttf")) {
+        let mut fonts = app.world_mut().resource_mut::<Assets<Font>>();
+        let _ = fonts.insert(AssetId::default(), Font::from_bytes(font));
+    }
+
+    app.run();
 }

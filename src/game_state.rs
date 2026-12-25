@@ -104,7 +104,7 @@ fn setup_main_menu(mut commands: Commands) {
 
             // Subtitle
             parent.spawn((
-                Text::new("SOLAR SYSTEM SIMULATOR"),
+                Text::new("Fly to real worlds, land, and look around"),
                 TextFont {
                     font_size: 20.0.into(),
                     ..default()
@@ -119,7 +119,7 @@ fn setup_main_menu(mut commands: Commands) {
             // "Start Game" prompt (dimmed initially while loading)
             parent.spawn((
                 StartGameLabel,
-                Text::new("▶  START GAME"),
+                Text::new("Start exploring"),
                 TextFont {
                     font_size: 28.0.into(),
                     ..default()
@@ -133,7 +133,7 @@ fn setup_main_menu(mut commands: Commands) {
 
             // Hint line
             parent.spawn((
-                Text::new("Press ENTER or SPACE to launch"),
+                Text::new("Press Enter or Space"),
                 TextFont {
                     font_size: 14.0.into(),
                     ..default()
@@ -144,7 +144,7 @@ fn setup_main_menu(mut commands: Commands) {
             // Loading status indicator
             parent.spawn((
                 LoadingStatusText,
-                Text::new("LOADING RESOURCES..."),
+                Text::new("Getting the ship ready..."),
                 TextFont {
                     font_size: 13.0.into(),
                     ..default()
@@ -159,7 +159,7 @@ fn setup_main_menu(mut commands: Commands) {
             // Spinning loading wheel
             parent.spawn((
                 SpinnerWheel,
-                Text::new("⟳"),
+                Text::new(""),
                 TextFont {
                     font_size: 32.0.into(),
                     ..default()
@@ -171,6 +171,24 @@ fn setup_main_menu(mut commands: Commands) {
                 },
             ));
         });
+
+    commands.spawn((
+        MainMenuUI,
+        Text::new(
+            "Maps and photos: NASA, JPL-Caltech, USGS, NOAA, DLR, Space Science Institute, ESO, Solar System Scope. \
+             Ground and tree textures: ambientCG, Poly Haven.\nFull credits: README and assets/planets/CREDITS.md",
+        ),
+        TextFont { font_size: 12.0.into(), ..default() },
+        TextLayout::justify(Justify::Center),
+        TextColor(Color::srgb(0.45, 0.52, 0.62)),
+        Node {
+            position_type: PositionType::Absolute,
+            bottom: Val::Px(18.0),
+            width: Val::Percent(100.0),
+            ..default()
+        },
+        GlobalZIndex(51),
+    ));
 }
 
 /// Listen for Space / Enter while in MainMenu and kick off the fade-to-black.
@@ -292,7 +310,7 @@ fn update_loading_status_text(
 
     for (mut text, mut color) in &mut status_query {
         if loading_assets.all_loaded {
-            **text = "✓  ALL SYSTEMS READY".to_string();
+            **text = "Ready for launch!".to_string();
             color.0 = Color::srgb(0.3, 0.85, 0.4);
         } else {
             let pct = if total > 0 {
@@ -300,10 +318,7 @@ fn update_loading_status_text(
             } else {
                 0.0
             };
-            **text = format!(
-                "LOADING RESOURCES: {}/{} ({:.0}%)",
-                loaded_count, total, pct
-            );
+            **text = format!("Getting the ship ready... {pct:.0}%");
             color.0 = Color::srgb(0.35, 0.7, 0.45);
         }
     }
@@ -323,8 +338,8 @@ fn update_loading_status_text(
         if loading_assets.all_loaded {
             *visibility = Visibility::Hidden;
         } else {
-            const SPINNER_FRAMES: &[&str] = &["◜", "◠", "◝", "◞", "◡", "◟"];
-            let frame_idx = (time.elapsed_secs() * 8.0) as usize % SPINNER_FRAMES.len();
+            const SPINNER_FRAMES: &[&str] = &[".", ". .", ". . .", ". ."];
+            let frame_idx = (time.elapsed_secs() * 3.0) as usize % SPINNER_FRAMES.len();
             **text = SPINNER_FRAMES[frame_idx].to_string();
         }
     }

@@ -1,49 +1,57 @@
-# Space Explorer - Solar System Simulator
+# Space Explorer
 
-**Space Explorer** is an immersive 3D real-time space flight simulator built in Rust powered by the Bevy Engine. Command a 3D starship avatar rendered from a custom Blender model in 3rd-person perspective, and navigate across realistic astronomical scale model representations of our Solar System—from the central Sun out to distant Kuiper Belt dwarf planets.
+A game for curious kids (and their parents): fly a spaceship around the solar system, pick any world, and land on it without a single loading screen. Built in Rust with the Bevy engine.
 
----
+## What you can do
 
-## Features
+- **Fly from space to the ground in one go.** The same terrain covers the view from orbit and the pebbles under the ship, drawn at true scale.
+- **Stand on real landscapes.** Earth, the Moon, Mars, Mercury, Venus, Ceres, Pluto and Charon use real elevation maps and photo mosaics from NASA, USGS and partners. Fine detail below the maps' resolution is generated.
+- **Visit famous places.** Landing picks a sunlit spot such as Apollo 11's landing site, Olympus Mons or the Himalayas, and tells you something about it.
+- **Dive into the giants.** Jupiter, Saturn, Uranus and Neptune have no ground, so you fly among their clouds. Aphora is a make-believe world with dragons.
 
-- **3rd-Person Spaceship Avatar & Camera**: Experience real-time space flight from a sleek 3rd-person camera perspective anchored behind a detailed 3D starship avatar (rendered from `assets/models/spaceship.blend`).
-- **Solar System Scale**: Explore the Sun, 8 major planets, major moons (Moon, Io, Europa, Charon), and dwarf planets (Ceres, Pluto, Haumea, Makemake, Eris) alongside procedural main belt asteroids and space dust clouds.
-- **Logarithmic Render Engine**: Hybrid rendering pipeline smoothly blending physical 1:1 scale (close proximity) with logarithmic depth mapping (deep space) to visualize astronomical distances without precision loss.
-- **Flight & Orbital Mechanics**:
-  - Manual Thrusters & Pitch/Yaw mouse steering.
-  - FTL Warp Boost and Rapid Braking systems.
-  - Planetary Orbit Entry/Exit mode (`[O]`) with orbital rotation controls.
-  - AutoNav Target Locking (`[0-9]`) with real-time distance and Speed-of-Light gauges.
-- **Celestial HUD Projection**: Dynamic 3D-to-2D viewport projection displaying real-time distance labels and navigation markers for celestial bodies.
+Some things are best guesses: Io and Europa have no global elevation maps, so their hills and cracks are derived from photographs. Haumea, Makemake and Eris have never been seen up close and are imagined. Planets look larger from far away than they really would, so that you can find them.
 
----
+## Running it
 
-## Flight Controls
+```sh
+cargo run --release
+```
 
-| Key / Input | Action |
+The first build takes several minutes. Bevy 0.20 needs Rust 1.97 or newer.
+
+## Controls
+
+| Key | Near a world | In open space |
+| :--- | :--- | :--- |
+| **L** | Land by itself (dive to the clouds on a giant) | Pull towards the nearest world |
+| **Space** | Take off after landing | Stop the autopilot |
+| **W / S** | Faster / slower | Start or stop speeding up / slowing down |
+| **O** | Climb back to space | Move away |
+| **M** | Choose another world (click, or type its number) | Same |
+| **Mouse, arrows, A / D** | Steer; look around after landing | Steer |
+| **Q / E** | Roll | Roll |
+| **X** | Stop | Stop |
+| **Left Shift** | Extra speed | |
+| **Esc** twice | Quit | Quit |
+
+You cannot crash: the ship slows down by itself near the ground.
+
+## For developers
+
+| Path | What it does |
 | :--- | :--- |
-| **W** | Main Forward Thrusters (Accelerate) |
-| **S** | Retro-Thrusters (Decelerate / Reverse Thrust) |
-| **X / Backspace** | Emergency Full Retro-Stop (Full Stop in Vacuum) |
-| **Spacebar** | Toggle 50.0c FTL Warp Boost / Rapid Braking |
-| **Mouse Motion** | Flight Steering (Pitch & Yaw) |
-| **[0] - [9]** | Engage AutoNav Autopilot to Destination (Sun to Pluto) |
-| **O** | Enter / Leave Planetary Orbit |
-| **W A S D** | Orbit Pitch & Yaw Navigation (while in Orbit Mode) |
-| **Q / E** | Orbit Altitude Closer / Farther (while in Orbit Mode) |
-| **Esc** | Exit Simulator |
+| `src/surface/` | Everything near a world: `bodies.rs` (data, facts, landing sites), `height.rs` (elevation), `terrain.rs` (quadtree mesh), `flight.rs`, `lighting.rs`, `scatter.rs` (rocks and trees) |
+| `assets/shaders/` | Ground and atmosphere shaders (WESL) |
+| `src/display.rs` | Lowers the 3D resolution when the computer cannot keep up; text stays sharp |
+| `src/flight.rs` | Open-space flight and autopilot |
+| `scripts/generate_world_maps.py` | Generates the maps that do not exist in reality |
+| `src/autoplay.rs` | Plays scripted flights and saves screenshots |
 
-> [!NOTE]
-> **Vacuum Physics (Newton's First Law)**: In deep space vacuum, releasing thruster controls (`W`/`S`) maintains your exact constant speed and trajectory indefinitely. Use **S** (retro-thrusters) or **X / Backspace** (full stop) to decelerate.
-
----
-
-## Technology Stack
-
-- **Language**: Rust (2024 Edition)
-- **Game Engine**: [Bevy Engine v0.19.0](https://bevyengine.org/)
-- **Graphics Pipeline**: Modern 3D WebGPU/Vulkan/Metal PBR rendering pipeline with emissive materials and distance fog.
-- **Audio**: Bevy spatial sound engine supporting looped audio tracks and procedural hum synthesis.
+```sh
+cargo test
+AUTOPLAY="start; goto Mars 0.9; ready; shot orbit; key L; landed; ready; shot ground" \
+    cargo run --features autoplay     # screenshots in target/autoplay
+```
 
 ---
 
@@ -63,6 +71,11 @@ This project incorporates public domain science datasets, NASA planetary maps, a
   - Surface imagery adapted from NASA Spacecraft Data (**Dawn**, **New Horizons**) and ESA/Hubble Space Telescope observations.
 - **Saturn Ring System**:
   - Radial alpha transparency ring map provided by **NASA / JPL / Space Science Institute**.
+
+### 🏔️ Surface maps, ground textures, rocks and trees
+- Sources, licences and credit lines for everything in `assets/planets`, `assets/ground` and `assets/audio/wind_loop.wav`: see [`assets/planets/CREDITS.md`](assets/planets/CREDITS.md).
+- Cloud colours of Saturn, Uranus and Neptune are based on the [Solar System Scope](https://www.solarsystemscope.com/textures/) maps (CC BY 4.0), with generated detail.
+- Lettering: [Nunito](https://github.com/googlefonts/nunito), SIL Open Font License (`assets/fonts/Nunito-OFL.txt`).
 
 ### 🌌 Deep Space Spheremap & Skybox
 - **Deep Space Skybox Spheremap**:

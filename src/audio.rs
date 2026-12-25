@@ -119,6 +119,7 @@ pub fn engine_sound_system(
     time: Res<Time>,
     keyboard: Res<ButtonInput<KeyCode>>,
     flight_state: Res<FlightState>,
+    surface: Option<Res<crate::surface::Surface>>,
     mut sink_query: Query<&mut AudioSink, With<EngineSound>>,
 ) {
     let dt = time.delta_secs();
@@ -136,6 +137,12 @@ pub fn engine_sound_system(
 
     let target_pitch = 0.85 + (speed_ratio * 0.95) + thrust_boost;
     let target_volume = 0.15 + (speed_ratio * 0.20) + (thrust_boost * 0.08);
+
+    // Near a world the engines follow the pilot's demand instead of raw speed.
+    let (target_pitch, target_volume) = match &surface {
+        Some(s) => (0.7 + 0.6 * s.engine_power(), 0.03 + 0.22 * s.engine_power()),
+        None => (target_pitch, target_volume),
+    };
 
     for mut sink in &mut sink_query {
         let current_pitch = sink.speed();

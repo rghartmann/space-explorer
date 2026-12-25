@@ -13,14 +13,6 @@ pub struct LoadingAssets {
     pub all_loaded: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub enum FlightControlMode {
-    #[default]
-    Manual,
-    AutopilotTransit,
-    PlanetaryNav,
-}
-
 #[derive(Resource, Default)]
 pub struct FlightState {
     pub world_pos: Vec3,        // Real physical position in solar system space
@@ -55,14 +47,6 @@ pub struct AutoPilotState {
 }
 
 impl AutoPilotState {
-    pub fn mode(&self) -> FlightControlMode {
-        if self.active {
-            FlightControlMode::AutopilotTransit
-        } else {
-            FlightControlMode::Manual
-        }
-    }
-
     pub fn is_engaged(&self) -> bool {
         self.active
     }

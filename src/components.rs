@@ -60,11 +60,19 @@ pub struct Starfield {
 #[derive(Component)]
 pub struct SkyboxSphere;
 
+/// Simple glow shell drawn around a distant planet.
+#[derive(Component)]
+pub struct AtmosphereShell;
+
 #[derive(Component)]
 pub struct PlanetAreaLight {
     pub destination_world_pos: Vec3,
     pub planet_radius: f32,
 }
+
+/// Control bar for open space; near a world simpler hints replace it.
+#[derive(Component)]
+pub struct SpaceControls;
 
 #[derive(Component)]
 pub struct AutoPilotHudText;
@@ -249,7 +257,6 @@ pub struct ThrusterParticle {
     pub max_lifetime: f32,
     pub initial_scale: f32,
     pub target_scale: f32,
-    pub is_boost: bool,
     pub is_ring: bool,
 }
 

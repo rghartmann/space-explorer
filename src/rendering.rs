@@ -1,3 +1,4 @@
+use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 use bevy::transform::TransformSystems;
 
@@ -6,6 +7,7 @@ use crate::components::{
     Sun, SunAnimation, SunDirectionalLight,
 };
 use crate::resources::{AppState, FlightState};
+use crate::surface::{Surface, UNITS_PER_KM};
 
 type NonRenderObjectFilter = (
     Without<Ship>,
@@ -96,7 +98,7 @@ impl Plugin for RenderingPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(
             Update,
-            animate_sun_surface_system.run_if(in_state(AppState::InGame)),
+            (animate_sun_surface_system, backdrop_casts_no_shadows).run_if(in_state(AppState::InGame)),
         )
         .add_systems(
             PostUpdate,
@@ -107,6 +109,30 @@ impl Plugin for RenderingPlugin {
             )
                 .run_if(in_state(AppState::InGame)),
         );
+    }
+}
+
+type NewBackdrop = Or<(
+    Added<Sun>,
+    Added<Planet>,
+    Added<Moon>,
+    Added<Asteroid>,
+    Added<SpaceDust>,
+    Added<Starfield>,
+    Added<SkyboxSphere>,
+)>;
+
+/// Distant bodies are drawn closer than they are, so their shadows would be wrong
+/// (the sky sphere would shade everything).
+fn backdrop_casts_no_shadows(
+    mut commands: Commands,
+    bodies: Query<(Entity, Option<&Children>), NewBackdrop>,
+) {
+    for (e, children) in &bodies {
+        commands.entity(e).insert(NotShadowCaster);
+        for c in children.into_iter().flatten() {
+            commands.entity(*c).insert(NotShadowCaster);
+        }
     }
 }
 
@@ -143,12 +169,20 @@ fn compute_logarithmic_transform(
     (dir * d_vis, Vec3::splat(final_scale), Visibility::Inherited)
 }
 
+/// Near a world, everything else is redrawn further out at the same apparent size,
+/// so that the true-scale planet correctly passes in front of it.
+fn backdrop_factor(real_km: f32, drawn: f32) -> f32 {
+    const NEAR_KM: f32 = 1_000_000.0;
+    let km = if real_km < NEAR_KM { real_km } else { NEAR_KM + drawn * 10.0 };
+    km * UNITS_PER_KM as f32 / drawn.max(1e-3)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn logarithmic_distance_render_system(
     flight_state: Res<FlightState>,
     ship_query: Query<&Transform, With<Ship>>,
     camera_query: Query<&Transform, (With<PilotCamera>, Without<Ship>)>,
-    planet_nav_state: Option<Res<crate::planetary_nav::PlanetNavState>>,
+    surface: Option<Res<Surface>>,
     mut sun_query: Query<(&Sun, &mut Transform, &mut Visibility), SunRenderQueryFilter>,
     mut planet_query: Query<(&Planet, &mut Transform, &mut Visibility), PlanetRenderQueryFilter>,
     mut moon_query: Query<(&Moon, &mut Transform, &mut Visibility), MoonRenderQueryFilter>,
@@ -169,9 +203,16 @@ pub fn logarithmic_distance_render_system(
 
     let cam_pos = flight_state.world_pos + ship_transform.rotation * cam_transform.translation;
 
+    let near_world = surface.is_some();
+    let place = |world_pos: Vec3, radius: f32, min_scale: f32| {
+        let (pos, scale, vis) = compute_logarithmic_transform(world_pos, cam_pos, radius, min_scale);
+        let f = if near_world { backdrop_factor(world_pos.distance(cam_pos), pos.length()) } else { 1.0 };
+        (pos * f, scale * f, vis)
+    };
+
     // Render Sun
     for (sun, mut transform, mut vis) in &mut sun_query {
-        let (pos, scale, v) = compute_logarithmic_transform(Vec3::ZERO, cam_pos, sun.radius, 0.035);
+        let (pos, scale, v) = place(Vec3::ZERO, sun.radius, 0.035);
         transform.translation = pos;
         transform.scale = scale;
         *vis = v;
@@ -179,13 +220,12 @@ pub fn logarithmic_distance_render_system(
 
     // Render Planets
     for (planet, mut transform, mut vis) in &mut planet_query {
-        let (pos, scale, v) = if let Some(ref nav) = planet_nav_state
-            && nav.planet_name == planet.name
-        {
-            (planet.world_pos - cam_pos, Vec3::ONE, Visibility::Inherited)
-        } else {
-            compute_logarithmic_transform(planet.world_pos, cam_pos, planet.radius, 0.015)
-        };
+        if surface.as_ref().is_some_and(|s| s.body.name == planet.name) {
+            continue; // placed precisely by the surface system
+        }
+        let (pos, scale, v) = place(planet.world_pos, planet.radius, 0.015);
+        let shape = crate::surface::bodies::find(planet.name).map_or(Vec3::ONE, |b| b.shape.as_vec3());
+        let scale = scale * shape;
         transform.translation = pos;
         transform.scale = scale;
         *vis = v;
@@ -193,13 +233,10 @@ pub fn logarithmic_distance_render_system(
 
     // Render Moons
     for (moon, mut transform, mut vis) in &mut moon_query {
-        let (pos, scale, v) = if let Some(ref nav) = planet_nav_state
-            && nav.planet_name == moon.name
-        {
-            (moon.world_pos - cam_pos, Vec3::ONE, Visibility::Inherited)
-        } else {
-            compute_logarithmic_transform(moon.world_pos, cam_pos, moon.radius, 0.012)
-        };
+        if surface.as_ref().is_some_and(|s| s.body.name == moon.name) {
+            continue;
+        }
+        let (pos, scale, v) = place(moon.world_pos, moon.radius, 0.012);
         transform.translation = pos;
         transform.scale = scale;
         *vis = v;
@@ -212,12 +249,7 @@ pub fn logarithmic_distance_render_system(
             *vis = Visibility::Hidden;
             continue;
         }
-        let (pos, scale, v) = compute_logarithmic_transform(
-            asteroid.world_pos,
-            cam_pos,
-            asteroid.radius.max(0.5),
-            0.008,
-        );
+        let (pos, scale, v) = place(asteroid.world_pos, asteroid.radius.max(0.5), 0.008);
         transform.translation = pos;
         transform.scale = scale;
         *vis = v;
@@ -230,25 +262,30 @@ pub fn logarithmic_distance_render_system(
             *vis = Visibility::Hidden;
             continue;
         }
-        let (pos, _, v) = compute_logarithmic_transform(dust.world_pos, cam_pos, 1.0, 0.001);
+        let (pos, _, v) = place(dust.world_pos, 1.0, 0.001);
         transform.translation = pos;
-        transform.scale = Vec3::splat(dust.size_scale);
+        let grow = if near_world { UNITS_PER_KM as f32 } else { 1.0 };
+        transform.scale = Vec3::splat(dust.size_scale * grow);
         *vis = v;
     }
+
+    // Near a world the sky moves outwards so that it stays behind everything.
+    let sky = if near_world { 2000.0 } else { 1.0 };
 
     // Render SkyboxSphere (Fixed 360-degree Space Spheremap around camera)
     for mut transform in &mut skybox_query {
         transform.translation = Vec3::ZERO;
+        transform.scale = Vec3::new(-1.0, 1.0, 1.0) * sky;
     }
 
     // Render Starfield (Fixed 2D Billboard Point Skybox around camera)
     for (star, mut transform, mut vis) in &mut star_query {
         *vis = Visibility::Inherited;
-        let d_vis = 800_000.0;
+        let d_vis = 800_000.0 * sky;
 
         let star_render_pos = star.direction * d_vis;
         transform.translation = star_render_pos;
-        transform.scale = Vec3::splat(star.size_scale);
+        transform.scale = Vec3::splat(star.size_scale * sky);
     }
 }
 

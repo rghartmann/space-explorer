@@ -1,6 +1,9 @@
+use bevy::asset::RenderAssetUsages;
+use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
+use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 
-use crate::components::{EmitterType, Ship, ThrusterEmitter, ThrusterLight, ThrusterParticle};
+use crate::components::{EmitterType, PilotCamera, Ship, ThrusterEmitter, ThrusterLight, ThrusterParticle};
 use crate::resources::{AppState, AutoPilotState, FlightState};
 
 pub struct ParticlePlugin;
@@ -8,9 +11,10 @@ pub struct ParticlePlugin;
 impl Plugin for ParticlePlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(OnEnter(AppState::InGame), setup_particle_assets)
+            .add_systems(Update, light_plumes.run_if(resource_exists::<ParticleAssets>))
             .add_systems(
                 Update,
-                (thruster_particle_system, update_thruster_particles_system)
+                (thruster_particle_system, update_thruster_particles_system, animate_plumes)
                     .run_if(in_state(AppState::InGame)),
             );
     }
@@ -42,7 +46,7 @@ impl PseudoRng {
 
 #[derive(Resource)]
 pub struct ParticleAssets {
-    pub sphere_mesh: Handle<Mesh>,
+    pub quad_mesh: Handle<Mesh>,
     pub ring_mesh: Handle<Mesh>,
     pub normal_mat: Handle<StandardMaterial>,
     pub boost_mat: Handle<StandardMaterial>,
@@ -54,53 +58,48 @@ pub fn setup_particle_assets(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut images: ResMut<Assets<Image>>,
 ) {
-    let sphere_mesh = meshes.add(Sphere::new(0.3).mesh());
-    let ring_mesh = meshes.add(Torus::new(0.05, 0.35).mesh());
-
-    // Cyan/Blue plasma material for standard thrusters
-    let normal_mat = materials.add(StandardMaterial {
-        base_color: Color::srgba(0.2, 0.85, 1.0, 0.85),
-        emissive: LinearRgba::new(0.5, 2.5, 5.0, 1.0),
-        unlit: true,
-        alpha_mode: AlphaMode::Add,
-        ..default()
-    });
-
-    // Intense White-Core material for inner nozzle flame
-    let core_mat = materials.add(StandardMaterial {
-        base_color: Color::srgba(1.0, 1.0, 1.0, 0.95),
-        emissive: LinearRgba::new(12.0, 12.0, 12.0, 1.0),
-        unlit: true,
-        alpha_mode: AlphaMode::Add,
-        ..default()
-    });
-
-    // Magenta/Violet warp boost material for FTL 1.5x c mode
-    let boost_mat = materials.add(StandardMaterial {
-        base_color: Color::srgba(1.0, 0.25, 0.95, 0.9),
-        emissive: LinearRgba::new(8.0, 1.5, 7.0, 1.0),
-        alpha_mode: AlphaMode::Add,
-        ..default()
-    });
-
-    // FTL Shockwave ring material
-    let boost_ring_mat = materials.add(StandardMaterial {
-        base_color: Color::srgba(0.85, 0.4, 1.0, 0.75),
-        emissive: LinearRgba::new(6.0, 2.0, 8.0, 1.0),
-        unlit: true,
-        alpha_mode: AlphaMode::Add,
-        ..default()
-    });
-
+    let puff = images.add(soft_puff());
+    // Colours above 1.0 make the bloom effect pick the flames up.
+    let mut glow = |r: f32, g: f32, b: f32, a: f32, textured: bool| {
+        materials.add(StandardMaterial {
+            base_color: Color::linear_rgba(r, g, b, a),
+            base_color_texture: textured.then(|| puff.clone()),
+            unlit: true,
+            alpha_mode: AlphaMode::Add,
+            cull_mode: None,
+            ..default()
+        })
+    };
     commands.insert_resource(ParticleAssets {
-        sphere_mesh,
-        ring_mesh,
-        normal_mat,
-        boost_mat,
-        core_mat,
-        boost_ring_mat,
+        quad_mesh: meshes.add(Rectangle::new(0.85, 0.85)),
+        ring_mesh: meshes.add(Torus::new(0.05, 0.35).mesh()),
+        normal_mat: glow(0.3, 1.4, 3.8, 0.36, true),
+        core_mat: glow(4.0, 5.5, 7.5, 0.5, true),
+        boost_mat: glow(5.0, 0.9, 5.5, 0.6, true),
+        boost_ring_mat: glow(2.2, 0.8, 3.0, 0.5, false),
     });
+}
+
+/// White disc that fades smoothly to transparent.
+pub fn soft_puff() -> Image {
+    const N: u32 = 64;
+    let mut data = Vec::with_capacity((N * N * 4) as usize);
+    for y in 0..N {
+        for x in 0..N {
+            let p = Vec2::new(x as f32 + 0.5, y as f32 + 0.5) / N as f32 * 2.0 - 1.0;
+            let a = (1.0 - p.length()).clamp(0.0, 1.0);
+            data.extend([255, 255, 255, (a * a * (3.0 - 2.0 * a) * 255.0) as u8]);
+        }
+    }
+    Image::new(
+        Extent3d { width: N, height: N, depth_or_array_layers: 1 },
+        TextureDimension::D2,
+        data,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::RENDER_WORLD,
+    )
 }
 
 pub fn spawn_thruster_emitters(commands: &mut Commands, ship_entity: Entity) {
@@ -272,15 +271,11 @@ pub fn thruster_particle_system(
 
         let origin_pos = emitter_transform.translation;
 
-        // Particles per frame per emitter nozzle
-        let spawn_count = if is_boosting {
-            if emitter.emitter_type == EmitterType::CenterBoost {
-                3
-            } else {
-                2
-            }
-        } else {
-            1
+        // The steady flame is a plume (see below); loose sparks only appear in warp.
+        let spawn_count = match (is_boosting, emitter.emitter_type) {
+            (false, _) => 0,
+            (true, EmitterType::CenterBoost) => 6,
+            (true, _) => 5,
         };
 
         for _ in 0..spawn_count {
@@ -299,7 +294,7 @@ pub fn thruster_particle_system(
                 initial_scale,
                 target_scale,
                 is_ring,
-            ) = if is_boosting {
+            ) = {
                 let is_core = rng.gen_bool(0.3);
                 let is_ring = rng.gen_bool(0.15);
 
@@ -315,7 +310,7 @@ pub fn thruster_particle_system(
                     )
                 } else if is_core {
                     (
-                        assets.sphere_mesh.clone(),
+                        assets.quad_mesh.clone(),
                         assets.core_mat.clone(),
                         rng.gen_range(18.0..32.0),
                         rng.gen_range(0.1..0.22),
@@ -325,7 +320,7 @@ pub fn thruster_particle_system(
                     )
                 } else {
                     (
-                        assets.sphere_mesh.clone(),
+                        assets.quad_mesh.clone(),
                         assets.boost_mat.clone(),
                         rng.gen_range(14.0..28.0),
                         rng.gen_range(0.18..0.35),
@@ -334,35 +329,10 @@ pub fn thruster_particle_system(
                         false,
                     )
                 }
-            } else {
-                let is_core = rng.gen_bool(0.35);
-                let base_speed = rng.gen_range(4.0..10.0) + speed_factor * 8.0;
-                let particle_scale = (0.08 + speed_factor * 0.08).clamp(0.06, 0.16);
-                if is_core {
-                    (
-                        assets.sphere_mesh.clone(),
-                        assets.core_mat.clone(),
-                        base_speed * 1.3,
-                        rng.gen_range(0.08..0.18),
-                        particle_scale * 0.8,
-                        0.02,
-                        false,
-                    )
-                } else {
-                    (
-                        assets.sphere_mesh.clone(),
-                        assets.normal_mat.clone(),
-                        base_speed,
-                        rng.gen_range(0.12..0.25),
-                        particle_scale,
-                        0.03,
-                        false,
-                    )
-                }
             };
 
-            let spread_x = rng.gen_range(-0.15..0.15);
-            let spread_y = rng.gen_range(-0.15..0.15);
+            let spread_x = rng.gen_range(-0.045..0.045);
+            let spread_y = rng.gen_range(-0.045..0.045);
             let local_vel = Vec3::new(
                 spread_x * particle_speed,
                 spread_y * particle_speed,
@@ -374,13 +344,13 @@ pub fn thruster_particle_system(
                     Mesh3d(mesh_handle),
                     MeshMaterial3d(mat_handle),
                     Transform::from_translation(spawn_pos).with_scale(Vec3::splat(initial_scale)),
+                    NotShadowCaster,
                     ThrusterParticle {
                         velocity: local_vel,
                         lifetime: 0.0,
                         max_lifetime: lifetime,
                         initial_scale,
                         target_scale,
-                        is_boost: is_boosting,
                         is_ring,
                     },
                 ))
@@ -394,9 +364,12 @@ pub fn thruster_particle_system(
 pub fn update_thruster_particles_system(
     mut commands: Commands,
     time: Res<Time>,
+    camera: Query<&Transform, (With<PilotCamera>, Without<ThrusterParticle>)>,
     mut particle_query: Query<(Entity, &mut Transform, &mut ThrusterParticle)>,
 ) {
     let dt = time.delta_secs();
+    // Particles and camera are both attached to the ship.
+    let facing = camera.single().map_or(Quat::IDENTITY, |c| c.rotation);
 
     for (entity, mut transform, mut particle) in &mut particle_query {
         particle.lifetime += dt;
@@ -418,9 +391,85 @@ pub fn update_thruster_particles_system(
             // FTL Shockwave rings expand horizontally/vertically while retaining thin profile
             transform.scale = Vec3::new(current_scale * 1.5, current_scale * 1.5, 0.3);
         } else {
-            // Particles taper & stretch slightly along travel direction (+Z)
-            let stretch_z = if particle.is_boost { 1.8 } else { 1.2 };
-            transform.scale = Vec3::new(current_scale, current_scale, current_scale * stretch_z);
+            transform.rotation = facing;
+            transform.scale = Vec3::splat(current_scale);
         }
+    }
+}
+
+/// One soft blob of an engine flame. Overlapping blobs read as a smooth plume.
+#[derive(Component)]
+pub struct Plume {
+    /// 0 at the nozzle, 1 at the tip.
+    along: f32,
+    origin: Vec3,
+    core: bool,
+}
+
+const PLUME_BLOBS: usize = 26;
+
+/// Adds the flames once the ship and its materials exist.
+fn light_plumes(
+    mut commands: Commands,
+    assets: Res<ParticleAssets>,
+    ship: Query<Entity, With<Ship>>,
+    plumes: Query<(), With<Plume>>,
+    emitters: Query<(&ThrusterEmitter, &Transform)>,
+) {
+    let Ok(ship) = ship.single() else { return };
+    if !plumes.is_empty() {
+        return;
+    }
+    for (emitter, at) in &emitters {
+        if emitter.emitter_type == EmitterType::CenterBoost {
+            continue;
+        }
+        for core in [false, true] {
+            for i in 0..PLUME_BLOBS {
+                let blob = commands
+                    .spawn((
+                        Plume { along: i as f32 / (PLUME_BLOBS - 1) as f32, origin: at.translation, core },
+                        Mesh3d(assets.quad_mesh.clone()),
+                        MeshMaterial3d(if core { assets.core_mat.clone() } else { assets.normal_mat.clone() }),
+                        Transform::from_scale(Vec3::ZERO),
+                        NotShadowCaster,
+                    ))
+                    .id();
+                commands.entity(ship).add_child(blob);
+            }
+        }
+    }
+}
+
+fn animate_plumes(
+    time: Res<Time>,
+    flight: Res<FlightState>,
+    autopilot: Res<AutoPilotState>,
+    surface: Option<Res<crate::surface::Surface>>,
+    camera: Query<&Transform, (With<PilotCamera>, Without<Plume>)>,
+    mut power: Local<f32>,
+    mut plumes: Query<(&Plume, &mut Transform)>,
+) {
+    let target = if let Some(s) = &surface {
+        s.engine_power()
+    } else if flight.boost_mode {
+        1.6
+    } else if flight.accel_active || flight.land_active || flight.orbit_active || autopilot.active {
+        1.0
+    } else if flight.velocity.length() > 0.1 {
+        0.3
+    } else {
+        0.0
+    };
+    *power += (target - *power) * (1.0 - (-5.0 * time.delta_secs()).exp());
+    let facing = camera.single().map_or(Quat::IDENTITY, |c| c.rotation);
+    let t = time.elapsed_secs();
+    for (p, mut at) in &mut plumes {
+        let flicker = 1.0 + 0.1 * (t * 47.0 + p.along * 9.0).sin() + 0.07 * (t * 83.0 + p.origin.x * 40.0).sin();
+        let length = if p.core { 0.45 } else { 1.0 } * *power * flicker;
+        let width = if p.core { 0.13 } else { 0.27 } * (0.5 + 0.5 * power.min(1.0));
+        at.translation = p.origin + Vec3::Z * (0.02 + p.along * length);
+        at.rotation = facing;
+        at.scale = Vec3::splat(if *power < 0.02 { 0.0 } else { width * (1.0 - p.along * 0.72) * flicker });
     }
 }

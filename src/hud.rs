@@ -8,7 +8,7 @@ use crate::components::{
     PilotCamera, Planet, Sun,
 };
 use crate::flight::SPEED_OF_LIGHT;
-use crate::resources::{AppState, AutoPilotState, FlightControlMode, FlightState};
+use crate::resources::{AppState, AutoPilotState, AutopilotMenuState, FlightState};
 
 pub struct HudPlugin;
 
@@ -52,17 +52,52 @@ pub fn format_dual_space_distance_compact(dist_km: f32) -> String {
     }
 }
 
-pub fn exit_on_esc(
+/// Asks before quitting, so that a stray key press does not end the trip.
+#[derive(Component)]
+struct QuitQuestion;
+
+#[allow(clippy::too_many_arguments)]
+fn exit_on_esc(
+    mut commands: Commands,
+    time: Res<Time<Real>>,
     keyboard: Res<ButtonInput<KeyCode>>,
+    menu: Option<Res<AutopilotMenuState>>,
+    mut menu_was_open: Local<bool>,
+    mut asked: Local<Option<f32>>,
     mut app_exit: MessageWriter<AppExit>,
-    mut cursor_query: Query<&mut bevy::window::CursorOptions, With<Window>>,
+    question: Query<Entity, With<QuitQuestion>>,
 ) {
-    if keyboard.just_pressed(KeyCode::Escape) {
-        for mut cursor in &mut cursor_query {
-            cursor.visible = true;
-            cursor.grab_mode = bevy::window::CursorGrabMode::None;
+    // The same key closes the navigation menu.
+    let in_menu = std::mem::replace(&mut *menu_was_open, menu.is_some_and(|m| m.visible));
+    let now = time.elapsed_secs();
+    if keyboard.just_pressed(KeyCode::Escape) && !in_menu {
+        if asked.is_some() {
+            app_exit.write(AppExit::Success);
+            return;
         }
-        app_exit.write(AppExit::Success);
+        *asked = Some(now + 4.0);
+        commands.spawn((
+            QuitQuestion,
+            Node {
+                position_type: PositionType::Absolute,
+                top: Val::Percent(42.0),
+                width: Val::Percent(100.0),
+                justify_content: JustifyContent::Center,
+                ..default()
+            },
+            GlobalZIndex(90),
+            children![(
+                Text::new("Leave the game? Press Esc again."),
+                TextFont { font_size: 28.0.into(), ..default() },
+                Node { padding: UiRect::axes(Val::Px(30.0), Val::Px(16.0)), ..default() },
+                BackgroundColor(Color::srgba(0.02, 0.04, 0.09, 0.9)),
+            )],
+        ));
+    } else if asked.is_some_and(|until| now > until) {
+        *asked = None;
+        for e in &question {
+            commands.entity(e).despawn();
+        }
     }
 }
 
@@ -73,7 +108,7 @@ pub fn update_hud_system(
     sun_query: Query<&Sun>,
     planet_query: Query<&Planet>,
     moon_query: Query<&Moon>,
-    planet_nav_state: Option<Res<crate::planetary_nav::PlanetNavState>>,
+    surface: Option<Res<crate::surface::Surface>>,
     mut text_query: Query<&mut Text, With<AutoPilotHudText>>,
     mut banner_query: Query<
         (&mut Visibility, &Children),
@@ -85,39 +120,19 @@ pub fn update_hud_system(
     let speed_of_light = SPEED_OF_LIGHT;
 
     for (mut vis, children) in &mut banner_query {
-        if let Some(ref nav) = planet_nav_state {
-            *vis = Visibility::Inherited;
-            let mut child_idx = 0;
-            for child in children.iter() {
-                if let Ok(mut text) = banner_text_query.get_mut(child) {
-                    if child_idx == 0 {
-                        **text = format!(
-                            "◈ PLANETARY NAVIGATION: {} ◈",
-                            nav.planet_name.to_uppercase()
-                        );
-                    } else if child_idx == 1 {
-                        **text = format!(
-                            "Altitude: {:.1} km | [L] Land (Inward) | [O] Orbit (Ascend/Exit)",
-                            nav.altitude_km
-                        );
-                    }
-                    child_idx += 1;
-                }
-            }
+        if surface.is_some() {
+            // The surface HUD has its own hints.
+            *vis = Visibility::Hidden;
         } else if autopilot.active {
             *vis = Visibility::Inherited;
-            let dest_name_upper = autopilot.destination_name.to_uppercase();
 
             let mut child_idx = 0;
             for child in children.iter() {
                 if let Ok(mut text) = banner_text_query.get_mut(child) {
                     if child_idx == 0 {
-                        **text = format!(
-                            "[!] AUTOPILOT ENGAGED - TRANSIT TO {} [!]",
-                            dest_name_upper
-                        );
+                        **text = format!("Flying to {}", autopilot.destination_name);
                     } else if child_idx == 1 {
-                        **text = "Press [SPACE] or any flight key to Cancel Autopilot".to_string();
+                        **text = "Press [SPACE] to stop".to_string();
                     }
                     child_idx += 1;
                 }
@@ -127,54 +142,31 @@ pub fn update_hud_system(
         }
     }
 
-    let speed_str = if flight_state.boost_mode {
-        format!(
-            "{:.0} km/s ({:.2}x c - FTL WARP BOOST ACTIVE)",
-            speed,
-            speed / speed_of_light
-        )
-    } else if flight_state.rapid_decel {
-        format!("{:.0} km/s (RAPID BRAKING)", speed)
-    } else if speed > speed_of_light {
-        format!("{:.0} km/s ({:.2}x c - FTL)", speed, speed / speed_of_light)
-    } else if speed > 1000.0 {
-        let c_percent = (speed / speed_of_light * 100.0).min(99.9999);
-        format!("{:.0} km/s ({:.4}% c)", speed, c_percent)
+    let speed_str = if speed > speed_of_light {
+        format!("{:.0} times the speed of light", speed / speed_of_light)
     } else {
-        format!("{:.0} km/s", speed)
+        format!("{speed:.0} km every second")
     };
 
     let thrust_str = if flight_state.land_active {
-        "THRUST: LAND (INWARD)"
+        "Pulling towards the nearest world"
     } else if flight_state.orbit_active {
-        "THRUST: ORBIT (OUTWARD)"
+        "Moving away"
     } else if flight_state.accel_active {
-        "THRUST: ACCEL (ON)"
+        "Speeding up"
     } else if flight_state.decel_active {
-        "THRUST: DECEL (ON)"
+        "Slowing down"
     } else {
-        "THRUST: OFF"
-    };
-
-    let mode = if planet_nav_state.is_some() {
-        FlightControlMode::PlanetaryNav
-    } else {
-        autopilot.mode()
+        "Engines off"
     };
 
     for mut text in &mut text_query {
-        if let Some(ref nav) = planet_nav_state {
-            let atmo_pct = (nav.noise_profile.atmosphere_density * 100.0) as u32;
-            let grav = nav.noise_profile.gravity;
-            **text = format!(
-                "◈ NAV: {} | ALT: {:.1} km | SPEED: {} | GRAV: {:.2} m/s² | ATMO: {}% | {} | L: LAND | O: ORBIT | W/S: ACCEL/DECEL | X: STOP",
-                nav.planet_name.to_uppercase(),
-                nav.altitude_km,
-                speed_str,
-                grav,
-                atmo_pct,
-                thrust_str
-            );
+        if let Some(ref s) = surface {
+            **text = if autopilot.active {
+                format!("Leaving {} for {}", s.body.name, autopilot.destination_name)
+            } else {
+                format!("{}     [M] Choose another world", s.body.name)
+            };
         } else if autopilot.active {
             if let Some(destination_idx) = autopilot.destination_index {
                 let mut dist_str = String::from("CALCULATING...");
@@ -227,33 +219,11 @@ pub fn update_hud_system(
                     "N/A".to_string()
                 };
 
-                let status_label = match mode {
-                    FlightControlMode::AutopilotTransit => {
-                        if autopilot.current_waypoint.is_some() {
-                            "EN ROUTE (BYPASSING OBSTACLE VIA PATH-FINDING)"
-                        } else {
-                            "EN ROUTE TO DESTINATION (APPROACHING SURFACE...)"
-                        }
-                    }
-                    FlightControlMode::PlanetaryNav => "◈ PLANETARY NAVIGATION MODE",
-                    FlightControlMode::Manual => "MANUAL FLIGHT MODE",
-                };
-
-                **text = format!(
-                    "AUTOPILOT: DESTINATION: {} | DISTANCE: {} | SPEED: {} | ETA: {} | STATUS: {}",
-                    autopilot.destination_name.to_uppercase(),
-                    dist_str,
-                    speed_str,
-                    eta_str,
-                    status_label
-                );
+                let detour = if autopilot.current_waypoint.is_some() { "     Taking a detour around an obstacle" } else { "" };
+                **text = format!("{dist_str} to go     Speed: {speed_str}     Arriving in {eta_str}{detour}");
             }
         } else {
-            let mode_hint = "W: ACCEL | S: DECEL | L: LAND | O: ORBIT | X: STOP | MOUSE/A-D: STEER | Q/E: ROLL | [M]: AUTOPILOT MENU";
-            **text = format!(
-                "FLIGHT: MANUAL | SPEED: {} | {} | {}",
-                speed_str, thrust_str, mode_hint
-            );
+            **text = format!("Speed: {speed_str}     {thrust_str}");
         }
     }
 }
@@ -274,6 +244,7 @@ pub fn update_celestial_labels_system(
     )>,
     mut text_query: Query<&mut Text>,
     window_query: Query<&Window>,
+    surface: Option<Res<crate::surface::Surface>>,
 ) {
     let Ok((camera, cam_global_transform)) = camera_query.single() else {
         return;
@@ -297,6 +268,12 @@ pub fn update_celestial_labels_system(
 
     // 1. Project celestial body 3D positions to 2D viewport coordinates and update text
     for (entity, label, _node, _vis, children) in &label_query {
+        // Close to a world, name tags would clutter the view.
+        if let Some(s) = &surface
+            && (label.name == s.body.name || s.altitude() < s.radius * 0.15)
+        {
+            continue;
+        }
         let (body_world_pos, rendered_transform_pos) = match label.destination_type {
             CelestialDestinationType::Sun => {
                 let Ok((_sun, transform)) = sun_query.single() else {
@@ -333,6 +310,15 @@ pub fn update_celestial_labels_system(
         };
 
         let real_dist = flight_state.world_pos.distance(body_world_pos);
+
+        // Skip bodies hidden behind the world we are visiting.
+        if let Some(s) = &surface {
+            let to = (body_world_pos - flight_state.world_pos).as_dvec3().normalize_or_zero();
+            let closest = -s.pos.dot(to);
+            if closest > 0.0 && (s.pos + to * closest).length() < s.radius * 1.02 {
+                continue;
+            }
+        }
 
         if let Ok(viewport_pos) =
             camera.world_to_viewport(cam_global_transform, rendered_transform_pos)
@@ -583,16 +569,13 @@ mod tests {
         schedule.run(app.world_mut());
 
         let text1 = app.world().entity(hud_entity).get::<Text>().unwrap();
-        assert!(text1.contains("THRUST: OFF"), "HUD should indicate THRUST: OFF when idle");
-        assert!(text1.contains("W: ACCEL"), "HUD should display W: ACCEL control");
-        assert!(text1.contains("L: LAND"), "HUD should display L: LAND control");
-        assert!(text1.contains("O: ORBIT"), "HUD should display O: ORBIT control");
+        assert!(text1.contains("Engines off"), "HUD should indicate Engines off when idle");
 
         // 2. Accel Active
         app.world_mut().resource_mut::<FlightState>().accel_active = true;
         schedule.run(app.world_mut());
         let text2 = app.world().entity(hud_entity).get::<Text>().unwrap();
-        assert!(text2.contains("THRUST: ACCEL (ON)"), "HUD should indicate THRUST: ACCEL (ON)");
+        assert!(text2.contains("Speeding up"), "HUD should indicate Speeding up");
 
         // 3. Land Active
         let mut fs_land = app.world_mut().resource_mut::<FlightState>();
@@ -600,7 +583,7 @@ mod tests {
         fs_land.land_active = true;
         schedule.run(app.world_mut());
         let text3 = app.world().entity(hud_entity).get::<Text>().unwrap();
-        assert!(text3.contains("THRUST: LAND (INWARD)"), "HUD should indicate THRUST: LAND (INWARD)");
+        assert!(text3.contains("Pulling towards the nearest world"), "HUD should indicate Pulling towards the nearest world");
 
         // 4. Orbit Active
         let mut fs_orbit = app.world_mut().resource_mut::<FlightState>();
@@ -608,7 +591,7 @@ mod tests {
         fs_orbit.orbit_active = true;
         schedule.run(app.world_mut());
         let text4 = app.world().entity(hud_entity).get::<Text>().unwrap();
-        assert!(text4.contains("THRUST: ORBIT (OUTWARD)"), "HUD should indicate THRUST: ORBIT (OUTWARD)");
+        assert!(text4.contains("Moving away"), "HUD should indicate Moving away");
 
         // 5. Decel Active
         let mut fs_decel = app.world_mut().resource_mut::<FlightState>();
@@ -616,50 +599,7 @@ mod tests {
         fs_decel.decel_active = true;
         schedule.run(app.world_mut());
         let text5 = app.world().entity(hud_entity).get::<Text>().unwrap();
-        assert!(text5.contains("THRUST: DECEL (ON)"), "HUD should indicate THRUST: DECEL (ON)");
+        assert!(text5.contains("Slowing down"), "HUD should indicate Slowing down");
     }
 
-    #[test]
-    fn test_planetary_nav_hud_labels() {
-        let mut app = App::new();
-        app.init_resource::<AutoPilotState>();
-        app.init_resource::<FlightState>();
-        let hud_entity = app.world_mut().spawn((
-            AutoPilotHudText,
-            Text::new(""),
-        )).id();
-
-        let earth_entity = app.world_mut().spawn(Planet {
-            index: 3,
-            name: "Earth",
-            radius: 6371.0,
-            orbit_radius: 0.0,
-            orbit_speed: 0.0,
-            rotation_speed: 0.0,
-            orbit_angle: 0.0,
-            world_pos: Vec3::ZERO,
-        }).id();
-
-        app.insert_resource(crate::planetary_nav::PlanetNavState {
-            planet_name: "Earth".to_string(),
-            planet_entity: earth_entity,
-            planet_radius: 6371.0,
-            planet_world_pos: Vec3::ZERO,
-            altitude_km: 50.0,
-            noise_profile: crate::planet_noise::PlanetNoiseProfile::for_planet("Earth"),
-            is_gaseous: false,
-            exit_altitude: 637.1,
-            terrain_spawned: true,
-        });
-
-        let mut schedule = Schedule::default();
-        schedule.add_systems(update_hud_system);
-        schedule.run(app.world_mut());
-
-        let text = app.world().entity(hud_entity).get::<Text>().unwrap();
-        assert!(text.contains("◈ NAV: EARTH"), "HUD should show planetary nav title");
-        assert!(text.contains("ALT: 50.0 km"), "HUD should show altitude");
-        assert!(text.contains("L: LAND"), "HUD should show L: LAND control in nav mode");
-        assert!(text.contains("O: ORBIT"), "HUD should show O: ORBIT control in nav mode");
-    }
 }

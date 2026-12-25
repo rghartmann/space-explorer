@@ -4,6 +4,16 @@ version = "0.2.0"
 edition = "2024"
 
 [dependencies]
-bevy = { version = "0.19.0", features = ["wav", "jpeg", "png", "tonemapping_luts"] }
-bevytiles = { git = "https://github.com/ziv/bevytiles", branch = "main" }
-noise = "0.9"
+bevy = { version = "0.20.1", features = ["wav", "jpeg", "png", "tonemapping_luts"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+
+[features]
+# Scripted flights with screenshots, for checking changes: see src/autoplay.rs.
+autoplay = []
+
+# Terrain generation and image decoding are unusably slow without optimisation.
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3

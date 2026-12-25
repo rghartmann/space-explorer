@@ -1,15 +1,26 @@
 use bevy::{
+    anti_alias::smaa::{Smaa, SmaaPreset},
     asset::RenderAssetUsages,
     camera::visibility::NoFrustumCulling,
-    core_pipeline::tonemapping::Tonemapping,
+    core_pipeline::{prepass::DepthPrepass, tonemapping::Tonemapping},
     post_process::bloom::{Bloom, BloomPrefilter},
     prelude::*,
     render::mesh::{Indices, PrimitiveTopology, VertexAttributeValues},
+    ui_widgets::{ActivateOnPress, Button},
 };
 
 use crate::audio::{ensure_ambient_piano_file, ensure_engine_hum_file};
 use crate::components::*;
 use crate::resources::{AppState, FlightState, LoadingAssets};
+
+/// Where the game begins: position (km) and attitude of the ship.
+pub fn starting_view(earth_pos: Vec3) -> (Vec3, Quat) {
+    let sunward = -earth_pos.normalize();
+    let side = sunward.cross(Vec3::Y).normalize();
+    let up = (sunward * 0.8 + Vec3::Y * 0.3 + side * 0.55).normalize();
+    let looking = (-up + Vec3::Y * 0.32).normalize();
+    (earth_pos + up * 6371.0 * 2.5, crate::flight::rotation_looking_to(looking))
+}
 
 pub fn setup_scene(
     mut commands: Commands,
@@ -43,12 +54,13 @@ pub fn setup_scene(
             },
             BackgroundColor(Color::srgba(0.02, 0.04, 0.09, 0.85)),
             BorderColor::all(Color::srgba(0.0, 0.8, 1.0, 0.5)),
+            SpaceControls,
         ))
         .with_children(|parent| {
             parent.spawn((
-                Text::new("FLIGHT CONTROLS: W (Accel) | S (Decel) | L (Land) | O (Orbit) | X (All Stop) | MOUSE/ARROWS (Pitch/Yaw) | Q-E (Roll) | M (Menu) | ESC (Exit)"),
+                Text::new("[M] Choose a world to visit     [W] Faster   [S] Slower   [X] Stop     Mouse or arrows: steer     [Q] [E] Roll     [Esc] Quit"),
                 TextFont {
-                    font_size: 11.5.into(),
+                    font_size: 15.0.into(),
                     ..default()
                 },
                 TextColor(Color::srgb(0.7, 0.8, 0.9)),
@@ -56,7 +68,7 @@ pub fn setup_scene(
 
             parent.spawn((
                 AutoPilotHudText,
-                Text::new("FLIGHT: MANUAL | SPEED: 0 km/s | THRUST: OFF | W: ACCEL | S: DECEL | L: LAND | O: ORBIT | X: STOP | [M]: AUTOPILOT MENU"),
+                Text::new(""),
                 TextFont {
                     font_size: 13.0.into(),
                     ..default()
@@ -114,13 +126,13 @@ pub fn setup_scene(
             AutopilotMenuContainer,
             Node {
                 position_type: PositionType::Absolute,
-                top: Val::Px(75.0),
+                top: Val::Px(24.0),
                 left: Val::Px(16.0),
                 padding: UiRect::all(Val::Px(12.0)),
                 border: UiRect::all(Val::Px(1.5)),
                 flex_direction: FlexDirection::Column,
                 row_gap: Val::Px(3.0),
-                max_height: Val::Percent(85.0),
+                max_height: Val::Percent(95.0),
                 overflow: Overflow::clip_y(),
                 ..default()
             },
@@ -131,17 +143,17 @@ pub fn setup_scene(
         ))
         .with_children(|parent| {
             parent.spawn((
-                Text::new("AUTOPILOT NAV MENU [M]"),
+                Text::new("Where shall we go?"),
                 TextFont {
-                    font_size: 13.5.into(),
+                    font_size: 21.0.into(),
                     ..default()
                 },
                 TextColor(Color::srgb(0.0, 0.95, 1.0)),
             ));
             parent.spawn((
-                Text::new("Press numeric key (0-17) or click:"),
+                Text::new("Click a world, or type its number"),
                 TextFont {
-                    font_size: 10.5.into(),
+                    font_size: 14.0.into(),
                     ..default()
                 },
                 TextColor(Color::srgb(0.65, 0.8, 0.9)),
@@ -183,6 +195,7 @@ pub fn setup_scene(
                 parent
                     .spawn((
                         Button,
+                        ActivateOnPress,
                         AutopilotMenuItemButton {
                             destination_key: dest.key_num,
                         },
@@ -199,17 +212,17 @@ pub fn setup_scene(
                     ))
                     .with_children(|row| {
                         row.spawn((
-                            Text::new(format!("[{:>2}]", dest.key_num)),
+                            Text::new(dest.key_num.to_string()),
                             TextFont {
-                                font_size: 11.0.into(),
+                                font_size: 15.0.into(),
                                 ..default()
                             },
                             key_col,
                         ));
                         row.spawn((
-                            Text::new(dest.name.to_uppercase()),
+                            Text::new(dest.name),
                             TextFont {
-                                font_size: 11.0.into(),
+                                font_size: 15.0.into(),
                                 ..default()
                             },
                             name_col,
@@ -284,12 +297,8 @@ pub fn setup_scene(
         earth_orbit_radius * earth_angle.sin(),
     );
 
-    // Calculate initial deep-space ship spawn position (~2.2 AU / 329.1M km from Sun) facing Earth
-    let initial_spawn_dist = 2.2 * AU;
-    let initial_spawn_pos =
-        earth_pos.normalize() * initial_spawn_dist + Vec3::new(0.0, 150_000.0, 0.0);
-    let dir_to_earth = (earth_pos - initial_spawn_pos).normalize_or_zero();
-    let initial_ship_rot = crate::flight::rotation_looking_to(dir_to_earth);
+    // Begin above the sunlit side of Earth, with the planet filling the view.
+    let (initial_spawn_pos, initial_ship_rot) = starting_view(earth_pos);
 
     flight_state.world_pos = initial_spawn_pos;
     flight_state.previous_pos = initial_spawn_pos;
@@ -328,10 +337,13 @@ pub fn setup_scene(
             },
             Camera3d::default(),
             Tonemapping::default(),
+            // The atmosphere needs the scene's depth; SMAA replaces MSAA because of it.
+            (DepthPrepass, Msaa::Off, Smaa { preset: SmaaPreset::Medium }),
             Bloom {
                 intensity: 0.12,
                 low_frequency_boost: 0.3,
                 high_pass_frequency: 1.0,
+                max_mip_dimension: 256,
                 prefilter: BloomPrefilter {
                     threshold: 1.2,
                     threshold_softness: 0.2,
@@ -340,7 +352,7 @@ pub fn setup_scene(
             },
             Projection::Perspective(PerspectiveProjection {
                 near: 0.1,
-                far: 10_000_000.0,
+                far: 1.0e10,
                 ..default()
             }),
             Transform::from_xyz(0.0, 1.2, 4.0).looking_at(Vec3::new(0.0, 0.1, -5.0), Vec3::Y),
@@ -573,6 +585,7 @@ pub fn setup_scene(
         .spawn((
             Mesh3d(earth_atmo_mesh),
             MeshMaterial3d(earth_atmo_mat),
+            AtmosphereShell,
             Transform::IDENTITY,
         ))
         .id();
@@ -925,6 +938,7 @@ pub fn setup_scene(
         .spawn((
             Mesh3d(saturn_atmo_mesh),
             MeshMaterial3d(saturn_atmo_mat),
+            AtmosphereShell,
             Transform::IDENTITY,
         ))
         .id();
@@ -1506,7 +1520,8 @@ pub fn create_uv_sphere(radius: f32, sectors: u32, stacks: u32) -> Mesh {
     {
         for p in positions.iter_mut() {
             // Swap Y and Z so the UV sphere polar axis (+Z in Bevy UvSphere) aligns with +Y (Up)
-            p.swap(1, 2);
+            // This is a rotation: a plain swap would mirror the map and turn the mesh inside out.
+            *p = [p[0], p[2], -p[1]];
         }
     }
 
@@ -1514,7 +1529,7 @@ pub fn create_uv_sphere(radius: f32, sectors: u32, stacks: u32) -> Mesh {
         mesh.attribute_mut(Mesh::ATTRIBUTE_NORMAL)
     {
         for n in normals.iter_mut() {
-            n.swap(1, 2);
+            *n = [n[0], n[2], -n[1]];
         }
     }
 
@@ -1772,35 +1787,17 @@ mod tests {
     }
 
     #[test]
-    fn test_initial_ship_spawn_position_facing_earth() {
-        let earth_orbit_radius = 1.0 * AU;
-        let earth_angle = 0.5 * std::f32::consts::TAU;
-        let earth_pos = Vec3::new(
-            earth_orbit_radius * earth_angle.cos(),
-            0.0,
-            earth_orbit_radius * earth_angle.sin(),
-        );
-
-        let initial_spawn_dist = 2.2 * AU;
-        let initial_spawn_pos =
-            earth_pos.normalize() * initial_spawn_dist + Vec3::new(0.0, 150_000.0, 0.0);
-        let dir_to_earth = (earth_pos - initial_spawn_pos).normalize_or_zero();
-
-        let dist_to_sun = initial_spawn_pos.length();
-        assert!(
-            dist_to_sun > 2.0 * AU,
-            "Ship spawn position should be >2.0 AU from Sun, found {:.2} AU",
-            dist_to_sun / AU
-        );
-
-        let ship_rot = Quat::from_rotation_arc(Vec3::NEG_Z, dir_to_earth);
-        let ship_forward = ship_rot * Vec3::NEG_Z;
-        let dot_to_earth = ship_forward.dot(dir_to_earth);
-        assert!(
-            (dot_to_earth - 1.0).abs() < 1e-4,
-            "Ship forward vector should face Earth directly, dot product={}",
-            dot_to_earth
-        );
+    fn the_game_starts_with_daylit_earth_in_view() {
+        for angle in [0.0f32, 1.0, 2.5, 4.0, 6.0] {
+            let earth = Vec3::new(AU * angle.cos(), 0.0, AU * angle.sin());
+            let (pos, rot) = starting_view(earth);
+            let to_earth = (earth - pos).normalize();
+            assert!((rot * Vec3::NEG_Z).angle_between(to_earth) < 0.4);
+            // The side we look at faces the sun.
+            assert!((-to_earth).dot(-earth.normalize()) > 0.5);
+            let radii = pos.distance(earth) as f64 / 6371.0 - 1.0;
+            assert!(radii > 1.0 && radii < crate::surface::ENTER_RADII);
+        }
     }
 
     #[test]

@@ -1,29 +1,32 @@
 use bevy::ecs::message::MessageReader;
 use bevy::input::mouse::MouseMotion;
 use bevy::prelude::*;
+use bevy::ui_widgets::Activate;
 
 use crate::components::{
     AUTOPILOT_DESTINATIONS, Asteroid, AutopilotMenuContainer, AutopilotMenuItemButton,
     FlyingDragon, Moon, PilotCamera, Planet, Ship, Sun, get_destination_by_key,
 };
-use crate::planet_noise::PlanetNoiseProfile;
-use crate::planetary_nav::PlanetNavState;
+use crate::surface::{ENTER_RADII, Surface, Visited};
 use crate::resources::{AppState, AutoPilotState, AutopilotMenuState, FlightState};
 
 pub const SPEED_OF_LIGHT: f32 = 299_792.47; // Speed of light in km/s (1.0c)
 pub const MANUAL_MAX_SPEED_SPACE: f32 = 1000.0; // 1000.0 km/s sub-light impulse speed cap in space
 pub const MANUAL_ACCEL_SPACE: f32 = 20.0; // 20.0 km/s² manual acceleration
 pub const MANUAL_DECEL_SPACE: f32 = 30.0; // 30.0 km/s² manual braking
-pub const MANUAL_MAX_SPEED_PLANET: f32 = 8.0; // 8.0 km/s (~Mach 23) speed cap in planetary navigation
-pub const MANUAL_ACCEL_PLANET: f32 = 2.0; // 2000 m/s² acceleration in atmosphere
-pub const MANUAL_DECEL_PLANET: f32 = 4.0; // 4000 m/s² braking in atmosphere
 pub const MAX_SPEED_CAP: f32 = 149_896_235.0; // 149,896,235 km/s (500.0c FTL warp boost cap)
 pub const DRAGON_RENDER_DISTANCE: f32 = 1_500_000.0; // Distance threshold (km) to render and animate Aphora's dragons
 
 pub struct FlightPlugin;
 
+/// Everything that moves the ship or the planets during a frame.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct FlightSet;
+
 impl Plugin for FlightPlugin {
     fn build(&self, app: &mut App) {
+        let in_open_space = not(resource_exists::<Surface>);
+        app.add_observer(on_autopilot_menu_button_activate);
         app.init_resource::<AutopilotMenuState>().add_systems(
             Update,
             (
@@ -36,16 +39,21 @@ impl Plugin for FlightPlugin {
                         play_dragon_animations_system,
                     ),
                     autopilot_input_system,
-                    autopilot_menu_button_system,
-                    autopilot_pathfinding_system,
-                    autopilot_flight_system,
-                    ship_flight_system,
-                    celestial_collision_system,
-                    pilot_freelook_system,
+                    // Near a world, `surface::flight` takes over.
+                    (
+                        autopilot_pathfinding_system,
+                        autopilot_flight_system,
+                        ship_flight_system,
+                        celestial_collision_system,
+                        pilot_freelook_system,
+                    )
+                        .chain()
+                        .run_if(in_open_space),
                 )
                     .chain(),
                 update_cursor_system,
             )
+                .in_set(FlightSet)
                 .run_if(in_state(AppState::InGame)),
         );
     }
@@ -230,7 +238,6 @@ pub fn pilot_freelook_system(
     planet_query: Query<&Planet>,
     moon_query: Query<&Moon>,
     sun_query: Query<&Sun>,
-    planet_nav_state: Option<Res<PlanetNavState>>,
 ) {
     let mut mouse_delta = Vec2::ZERO;
     for event in mouse_events.read() {
@@ -243,8 +250,8 @@ pub fn pilot_freelook_system(
         return;
     };
 
-    // When auto-pilot is active during transit (and not in planetary navigation mode), keep camera focused smoothly on target body
-    if autopilot.active && planet_nav_state.is_none() {
+    // When auto-pilot is active during transit keep camera focused smoothly on target body
+    if autopilot.active {
         let mut target_pos = Vec3::ZERO;
         let mut found = false;
 
@@ -429,7 +436,6 @@ pub fn ship_flight_system(
     sun_query: Query<&Sun>,
     planet_query: Query<&Planet>,
     moon_query: Query<&Moon>,
-    planet_nav_state: Option<Res<PlanetNavState>>,
 ) {
     let dt = time.delta_secs();
     let Ok(mut ship_transform) = ship_query.single_mut() else {
@@ -464,19 +470,9 @@ pub fn ship_flight_system(
         flight_state.boost_mode = false;
         flight_state.rapid_decel = false;
 
-        let (max_speed, accel_power, decel_power) = if planet_nav_state.is_some() {
-            (
-                MANUAL_MAX_SPEED_PLANET,
-                MANUAL_ACCEL_PLANET * dt,
-                MANUAL_DECEL_PLANET * dt,
-            )
-        } else {
-            (
-                MANUAL_MAX_SPEED_SPACE,
-                MANUAL_ACCEL_SPACE * dt,
-                MANUAL_DECEL_SPACE * dt,
-            )
-        };
+        let max_speed = MANUAL_MAX_SPEED_SPACE;
+        let accel_power = MANUAL_ACCEL_SPACE * dt;
+        let decel_power = MANUAL_DECEL_SPACE * dt;
 
         let forward = ship_transform.forward().as_vec3();
 
@@ -550,9 +546,7 @@ pub fn ship_flight_system(
 
         // Apply Land (L) - Inward Acceleration
         if flight_state.land_active {
-            let inward_dir = if let Some(ref nav) = planet_nav_state {
-                (nav.planet_world_pos - flight_state.world_pos).normalize_or_zero()
-            } else if let Some((target_pos, _, _)) = find_target_or_nearest_body(
+            let inward_dir = if let Some((target_pos, _, _)) = find_target_or_nearest_body(
                 flight_state.world_pos,
                 &autopilot,
                 &sun_query,
@@ -571,9 +565,7 @@ pub fn ship_flight_system(
 
         // Apply Orbit (O) - Outward Acceleration
         if flight_state.orbit_active {
-            let outward_dir = if let Some(ref nav) = planet_nav_state {
-                (flight_state.world_pos - nav.planet_world_pos).normalize_or_zero()
-            } else if let Some((planet_pos, _, _)) = find_target_or_nearest_body(
+            let outward_dir = if let Some((planet_pos, _, _)) = find_target_or_nearest_body(
                 flight_state.world_pos,
                 &autopilot,
                 &sun_query,
@@ -592,34 +584,6 @@ pub fn ship_flight_system(
             };
 
             flight_state.velocity += outward_dir * accel_power;
-        }
-
-        // === Planetary Navigation Physics ===
-        // When inside a planet's atmosphere, apply gravity and drag
-        if let Some(ref nav_state) = planet_nav_state {
-            let profile = &nav_state.noise_profile;
-
-            // Gravity: pull toward planet center
-            let to_planet = nav_state.planet_world_pos - flight_state.world_pos;
-            let dist_to_center = to_planet.length();
-            if dist_to_center > 0.1 {
-                let gravity_dir = to_planet / dist_to_center;
-                // profile.gravity is m/s², convert to km/s² (* 0.001)
-                let gravity_accel = gravity_dir * profile.gravity * 0.001;
-                flight_state.velocity += gravity_accel * dt;
-            }
-
-            // Atmospheric drag (proportional to density and speed²)
-            if profile.atmosphere_density > 0.01 {
-                let speed = flight_state.velocity.length();
-                if speed > 0.001 {
-                    let drag_coeff = profile.atmosphere_density * 0.0002;
-                    let drag_decel = drag_coeff * speed * speed;
-                    let drag_vec =
-                        -flight_state.velocity.normalize() * drag_decel.min(speed * 0.5) * dt;
-                    flight_state.velocity += drag_vec;
-                }
-            }
         }
 
         if flight_state.velocity.length() > max_speed {
@@ -863,12 +827,11 @@ pub fn autopilot_input_system(
     }
 }
 
-#[allow(clippy::too_many_arguments, clippy::type_complexity)]
-pub fn autopilot_menu_button_system(
-    mut interaction_query: Query<
-        (&Interaction, &AutopilotMenuItemButton),
-        (Changed<Interaction>, With<Button>),
-    >,
+/// Engages the autopilot when one of the navigation menu's buttons is pressed.
+#[allow(clippy::too_many_arguments)]
+pub fn on_autopilot_menu_button_activate(
+    activate: On<Activate>,
+    button_query: Query<&AutopilotMenuItemButton>,
     mut menu_state: ResMut<AutopilotMenuState>,
     mut autopilot: ResMut<AutoPilotState>,
     flight_state: Res<FlightState>,
@@ -877,26 +840,26 @@ pub fn autopilot_menu_button_system(
     planet_query: Query<&Planet>,
     moon_query: Query<&Moon>,
 ) {
-    for (interaction, button) in &mut interaction_query {
-        if *interaction == Interaction::Pressed
-            && let Some(dest) = get_destination_by_key(button.destination_key)
-        {
-            trigger_autopilot_destination(
-                dest.key_num,
-                dest.name,
-                &mut autopilot,
-                &flight_state,
-                &sun_query,
-                &planet_query,
-                &moon_query,
-            );
-            menu_state.visible = false;
-            menu_state.input_buffer.clear();
-            for (_, mut vis) in &mut menu_query {
-                *vis = Visibility::Hidden;
-            }
-            return;
-        }
+    let Ok(button) = button_query.get(activate.entity) else {
+        return;
+    };
+    let Some(dest) = get_destination_by_key(button.destination_key) else {
+        return;
+    };
+
+    trigger_autopilot_destination(
+        dest.key_num,
+        dest.name,
+        &mut autopilot,
+        &flight_state,
+        &sun_query,
+        &planet_query,
+        &moon_query,
+    );
+    menu_state.visible = false;
+    menu_state.input_buffer.clear();
+    for (_, mut vis) in &mut menu_query {
+        *vis = Visibility::Hidden;
     }
 }
 
@@ -1079,11 +1042,10 @@ pub fn autopilot_flight_system(
     planet_query: Query<&Planet>,
     moon_query: Query<&Moon>,
     sun_query: Query<&Sun>,
-    planet_nav_state: Option<Res<PlanetNavState>>,
 ) {
     let dt = time.delta_secs();
 
-    if !autopilot.active || planet_nav_state.is_some() {
+    if !autopilot.active {
         return;
     }
 
@@ -1115,8 +1077,7 @@ pub fn autopilot_flight_system(
     let arrival_dist = if is_sun {
         destination_radius * 2.5
     } else {
-        let profile = PlanetNoiseProfile::for_planet(autopilot.destination_name);
-        destination_radius * (1.0 + profile.entry_altitude_factor)
+        destination_radius * (1.0 + ENTER_RADII as f32)
     };
 
     let destination_vel = if let Some(prev) = autopilot.prev_destination_pos {
@@ -1231,21 +1192,6 @@ pub fn autopilot_flight_system(
         return;
     }
 
-    // Planet/moon arrival: stop autopilot before entering planetary navigation mode
-    if !is_sun {
-        let surface_dist = (real_distance_to_dest - destination_radius).max(0.0);
-        let stop_dist = destination_radius * PlanetNoiseProfile::for_planet(autopilot.destination_name).entry_altitude_factor * 2.0;
-        if surface_dist <= stop_dist {
-            flight_state.velocity = destination_vel;
-            flight_state.boost_mode = false;
-            flight_state.rapid_decel = false;
-            autopilot.reset_all();
-            autopilot.prev_destination_pos = Some(destination_pos);
-            ship_transform.translation = Vec3::ZERO;
-            return;
-        }
-    }
-
     autopilot.prev_destination_pos = Some(destination_pos);
 
     if real_distance_to_dest > decel_start_dist + 100_000.0 && real_distance_to_dest > 500_000.0 {
@@ -1288,7 +1234,6 @@ pub fn celestial_collision_system(
     planet_query: Query<&Planet>,
     moon_query: Query<&Moon>,
     asteroid_query: Query<&Asteroid>,
-    planet_nav_state: Option<Res<PlanetNavState>>,
 ) {
     let Ok(mut ship_transform) = ship_query.single_mut() else {
         return;
@@ -1301,27 +1246,8 @@ pub fn celestial_collision_system(
 
     let mut check_collision = |body_pos: Vec3,
                                body_radius: f32,
-                               is_sun: bool,
-                               is_navigating_body: bool|
+                               is_sun: bool|
      -> bool {
-        if is_navigating_body {
-            // In planetary navigation mode, enforce local surface floor collision (50m above nominal surface)
-            let current_dist = flight_state.world_pos.distance(body_pos);
-            let floor_radius = body_radius + 0.05;
-            if current_dist < floor_radius {
-                let push_dir = (flight_state.world_pos - body_pos).normalize_or_zero();
-                flight_state.world_pos = body_pos + push_dir * floor_radius;
-                let radial_vel = flight_state.velocity.dot(push_dir);
-                if radial_vel < 0.0 {
-                    flight_state.velocity -= push_dir * radial_vel;
-                }
-                flight_state.land_active = false;
-                ship_transform.translation = Vec3::ZERO;
-                return true;
-            }
-            return false;
-        }
-
         let check_radius = if is_sun {
             body_radius * 1.5
         } else {
@@ -1362,31 +1288,25 @@ pub fn celestial_collision_system(
     };
 
     for sun in &sun_query {
-        if check_collision(Vec3::ZERO, sun.radius, true, false) {
+        if check_collision(Vec3::ZERO, sun.radius, true) {
             return;
         }
     }
 
     for planet in &planet_query {
-        let is_navigating = planet_nav_state
-            .as_ref()
-            .is_some_and(|nav| nav.planet_name == planet.name);
-        if check_collision(planet.world_pos, planet.radius, false, is_navigating) {
+        if check_collision(planet.world_pos, planet.radius, false) {
             return;
         }
     }
 
     for moon in &moon_query {
-        let is_navigating = planet_nav_state
-            .as_ref()
-            .is_some_and(|nav| nav.planet_name == moon.name);
-        if check_collision(moon.world_pos, moon.radius, false, is_navigating) {
+        if check_collision(moon.world_pos, moon.radius, false) {
             return;
         }
     }
 
     for asteroid in &asteroid_query {
-        if check_collision(asteroid.world_pos, asteroid.radius, false, false) {
+        if check_collision(asteroid.world_pos, asteroid.radius, false) {
             return;
         }
     }
@@ -1396,10 +1316,17 @@ pub const AXIAL_ROTATION_SCALE: f32 = 0.2625;
 pub const PLANET_ORBIT_TIME_SCALE: f32 = 0.000008;
 pub const MOON_ORBIT_TIME_SCALE: f32 = 0.0001;
 
-pub fn orbit_planets_system(time: Res<Time>, mut query: Query<(&mut Planet, &mut Transform)>) {
+pub fn orbit_planets_system(
+    time: Res<Time>,
+    mut query: Query<(&mut Planet, &mut Transform, Has<Visited>)>,
+) {
     let dt = time.delta_secs();
-    for (mut planet, mut transform) in &mut query {
-        transform.rotate_y(planet.rotation_speed * AXIAL_ROTATION_SCALE * dt);
+    for (mut planet, mut transform, visited) in &mut query {
+        if !visited {
+            transform.rotate_y(planet.rotation_speed * AXIAL_ROTATION_SCALE * dt);
+            // Rounding errors would otherwise add up over thousands of frames.
+            transform.rotation = transform.rotation.normalize();
+        }
         planet.orbit_angle += planet.orbit_speed * PLANET_ORBIT_TIME_SCALE * dt;
         planet.world_pos = Vec3::new(
             planet.orbit_radius * planet.orbit_angle.cos(),
@@ -1412,11 +1339,15 @@ pub fn orbit_planets_system(time: Res<Time>, mut query: Query<(&mut Planet, &mut
 pub fn orbit_moons_system(
     time: Res<Time>,
     planet_query: Query<&Planet>,
-    mut moon_query: Query<(&mut Moon, &mut Transform)>,
+    mut moon_query: Query<(&mut Moon, &mut Transform, Has<Visited>)>,
 ) {
     let dt = time.delta_secs();
-    for (mut moon, mut transform) in &mut moon_query {
-        transform.rotate_y(moon.rotation_speed * AXIAL_ROTATION_SCALE * dt);
+    for (mut moon, mut transform, visited) in &mut moon_query {
+        if !visited {
+            transform.rotate_y(moon.rotation_speed * AXIAL_ROTATION_SCALE * dt);
+            // Rounding errors would otherwise add up over thousands of frames.
+            transform.rotation = transform.rotation.normalize();
+        }
         moon.orbit_angle += moon.orbit_speed * MOON_ORBIT_TIME_SCALE * dt;
 
         let mut parent_pos = Vec3::ZERO;
@@ -1512,7 +1443,8 @@ pub fn animate_flying_dragons_system(
         .normalize_or_zero();
         let final_tangent = tilt_rot * base_tangent;
 
-        let rot = Quat::from_rotation_arc(Vec3::NEG_Z, final_tangent);
+        // The model looks along +Z.
+        let rot = Quat::from_rotation_arc(Vec3::Z, final_tangent);
 
         transform.translation = final_pos;
         transform.rotation = rot;
@@ -1530,6 +1462,7 @@ pub fn play_dragon_animations_system(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::surface::{enter_system, flight::Phase};
     use crate::components::CelestialDestinationType;
 
     #[test]
@@ -1680,8 +1613,7 @@ mod tests {
 
         let earth_radius = 6371.0;
         let earth_pos = Vec3::new(149_597_870.7, 0.0, 0.0);
-        let profile = PlanetNoiseProfile::for_planet("Earth");
-        let stop_surface_dist = earth_radius * profile.entry_altitude_factor * 2.0;
+        let stop_surface_dist = earth_radius * ENTER_RADII as f32;
         let start_pos = earth_pos + Vec3::new(earth_radius + stop_surface_dist + 300.0, 0.0, 0.0);
 
         let flight_state = FlightState {
@@ -1709,6 +1641,7 @@ mod tests {
                 orbit_angle: 0.0,
                 world_pos: earth_pos,
             },
+            Transform::default(),
             Visibility::Inherited,
         )).id();
 
@@ -1718,7 +1651,7 @@ mod tests {
         schedule.add_systems((
             autopilot_flight_system,
             ship_flight_system,
-            crate::planetary_nav::planet_nav_entry_system,
+            enter_system,
         ).chain());
 
         let mut autopilot_stopped = false;
@@ -1732,26 +1665,17 @@ mod tests {
             if !current_ap.active {
                 autopilot_stopped = true;
 
-                // Autopilot should stop BEFORE entering planetary navigation mode
-                assert!(
-                    !app.world().contains_resource::<PlanetNavState>(),
-                    "Autopilot should stop before entering planetary navigation mode"
-                );
-
-                let current_fs = app.world().resource::<FlightState>();
-                let surface_dist = current_fs.world_pos.distance(earth_pos) - earth_radius;
-                assert!(
-                    surface_dist > earth_radius * profile.entry_altitude_factor,
-                    "Ship should remain above nav entry altitude after autopilot stops (surface_dist={surface_dist:.1} km, entry_alt={:.1} km)",
-                    earth_radius * profile.entry_altitude_factor
-                );
+                // Autopilot hands over to the visit while still high above the planet.
+                let visit = app.world().resource::<Surface>();
+                assert_eq!(visit.phase, Phase::Arriving);
+                assert!(visit.altitude() > visit.radius, "handed over too low");
                 break;
             }
         }
 
         assert!(
             autopilot_stopped,
-            "Autopilot to Earth should stop near the planet without entering planetary navigation mode"
+            "Autopilot to Earth should hand over near the planet"
         );
     }
 
@@ -1771,8 +1695,7 @@ mod tests {
             app.init_resource::<ButtonInput<KeyCode>>();
 
             let body_pos = Vec3::new(orbit_r, 0.0, 0.0);
-            let profile = PlanetNoiseProfile::for_planet(name);
-            let stop_surface_dist = radius * profile.entry_altitude_factor * 2.0;
+            let stop_surface_dist = radius * ENTER_RADII as f32;
             let start_pos = body_pos + Vec3::new(radius + stop_surface_dist + 300.0, 0.0, 0.0);
 
             let flight_state = FlightState {
@@ -1800,7 +1723,8 @@ mod tests {
                     orbit_angle: 0.0,
                     world_pos: body_pos,
                 },
-                Visibility::Inherited,
+                Transform::default(),
+            Visibility::Inherited,
             ));
 
             app.world_mut().spawn((Ship, Transform::default()));
@@ -1809,7 +1733,7 @@ mod tests {
             schedule.add_systems((
                 autopilot_flight_system,
                 ship_flight_system,
-                crate::planetary_nav::planet_nav_entry_system,
+                enter_system,
             ).chain());
 
             let mut autopilot_stopped = false;
@@ -1823,18 +1747,16 @@ mod tests {
                 if !current_ap.active {
                     autopilot_stopped = true;
 
-                    // Verify autopilot stops before entering planetary navigation
-                    assert!(
-                        !app.world().contains_resource::<PlanetNavState>(),
-                        "Autopilot to {name} should stop before entering planetary navigation mode"
-                    );
+                    let visit = app.world().resource::<Surface>();
+                    assert_eq!(visit.body.name, name);
+                    assert!(visit.altitude() > visit.radius, "{name}: handed over too low");
                     break;
                 }
             }
 
             assert!(
                 autopilot_stopped,
-                "Autopilot to celestial body {name} (index {idx}) should stop near the planet without entering planetary nav"
+                "Autopilot to celestial body {name} (index {idx}) should hand over near the planet"
             );
         }
     }
@@ -1890,24 +1812,6 @@ mod tests {
     }
 
     #[test]
-    fn test_flight_control_mode_enum_and_helpers() {
-        let mut ap = AutoPilotState::default();
-        assert_eq!(ap.mode(), crate::resources::FlightControlMode::Manual);
-        assert!(!ap.is_engaged());
-
-        ap.active = true;
-        assert_eq!(
-            ap.mode(),
-            crate::resources::FlightControlMode::AutopilotTransit
-        );
-        assert!(ap.is_engaged());
-
-        ap.reset_all();
-        assert_eq!(ap.mode(), crate::resources::FlightControlMode::Manual);
-        assert!(!ap.is_engaged());
-    }
-
-    #[test]
     fn test_mars_long_distance_warp_no_overshoot() {
         let mut app = App::new();
         app.add_plugins(bevy::input::InputPlugin);
@@ -1948,6 +1852,7 @@ mod tests {
                 orbit_angle: 0.0,
                 world_pos: mars_pos,
             },
+            Transform::default(),
             Visibility::Inherited,
         ));
 
@@ -1959,7 +1864,7 @@ mod tests {
                 orbit_planets_system,
                 autopilot_flight_system,
                 ship_flight_system,
-                crate::planetary_nav::planet_nav_entry_system,
+                enter_system,
                 celestial_collision_system,
             )
                 .chain(),
@@ -2266,10 +2171,6 @@ mod tests {
         assert_eq!(
             MANUAL_MAX_SPEED_SPACE, 1000.0,
             "MANUAL_MAX_SPEED_SPACE should be 1000 km/s sub-light impulse cap"
-        );
-        assert_eq!(
-            MANUAL_MAX_SPEED_PLANET, 8.0,
-            "MANUAL_MAX_SPEED_PLANET should be 8.0 km/s in atmospheric nav"
         );
     }
 
@@ -2660,7 +2561,7 @@ mod tests {
         schedule.add_systems((
             autopilot_flight_system,
             ship_flight_system,
-            crate::planetary_nav::planet_nav_entry_system,
+            enter_system,
         ).chain());
 
         for _ in 0..1500 {
@@ -2680,90 +2581,12 @@ mod tests {
         let dist = final_fs.world_pos.length();
 
         assert!(!final_ap.active, "Sun autopilot transit must complete and reset");
-        assert!(!app.world().contains_resource::<PlanetNavState>(), "Sun must NOT spawn PlanetNavState");
+        assert!(!app.world().contains_resource::<Surface>(), "Sun must NOT spawn Surface");
         assert!(
             dist >= sun_radius * 2.0,
             "Ship should remain safely outside solar proximity (dist={dist}, min={})",
             sun_radius * 2.0
         );
-    }
-
-    #[test]
-    fn test_manual_flight_altitude_transition_lifecycle() {
-        let mut app = App::new();
-        app.add_plugins(bevy::input::InputPlugin);
-        app.init_resource::<Time>();
-        app.init_resource::<ButtonInput<KeyCode>>();
-        app.init_resource::<Assets<Mesh>>();
-        app.init_resource::<Assets<StandardMaterial>>();
-        app.init_resource::<Assets<Image>>();
-
-        let moon_pos = Vec3::new(384_400.0, 0.0, 0.0);
-        let moon_radius = 1737.4;
-        let moon_profile = PlanetNoiseProfile::for_planet("Moon");
-        let entry_alt = moon_radius * moon_profile.entry_altitude_factor;
-        let exit_alt = moon_radius * moon_profile.exit_altitude_factor;
-
-        // 1. Ship is outside entry altitude (in space)
-        let flight_state = FlightState {
-            world_pos: moon_pos + Vec3::new(0.0, entry_alt + 500.0 + moon_radius, 0.0),
-            ..Default::default()
-        };
-        app.insert_resource(flight_state);
-        app.init_resource::<AutoPilotState>();
-
-        let _moon_entity = app.world_mut().spawn((
-            Moon {
-                name: "Moon",
-                parent_index: 3,
-                radius: moon_radius,
-                orbit_radius: 384_400.0,
-                orbit_speed: 0.1,
-                rotation_speed: 0.01,
-                orbit_angle: 0.0,
-                world_pos: moon_pos,
-            },
-            Visibility::Inherited,
-        )).id();
-
-        app.world_mut().spawn((
-            crate::components::PilotCamera,
-            Transform::IDENTITY,
-        ));
-
-        let mut entry_schedule = Schedule::default();
-        entry_schedule.add_systems(crate::planetary_nav::planet_nav_entry_system);
-        entry_schedule.run(app.world_mut());
-
-        assert!(!app.world().contains_resource::<PlanetNavState>(), "Ship outside entry altitude should remain in space exploration");
-
-        // 2. Fly below entry altitude -> enters planetary exploration
-        app.world_mut().resource_mut::<FlightState>().world_pos =
-            moon_pos + Vec3::new(0.0, entry_alt * 0.5 + moon_radius, 0.0);
-
-        entry_schedule.run(app.world_mut());
-        assert!(app.world().contains_resource::<PlanetNavState>(), "Ship descending below entry altitude MUST enter planetary navigation");
-
-        // 3. Ascend above exit altitude -> returns to space exploration
-        let mut nav_schedule = Schedule::default();
-        nav_schedule.add_systems((
-            crate::planetary_nav::planet_nav_entry_system,
-        ));
-
-        app.world_mut().resource_mut::<FlightState>().world_pos =
-            moon_pos + Vec3::new(0.0, exit_alt + 100.0 + moon_radius, 0.0);
-
-        // Run sync and exit systems
-        let mut exit_schedule = Schedule::default();
-        exit_schedule.add_systems((
-            crate::terrain_bridge::sync_terrain_positions_system,
-        ));
-        // We simulate nav state removal on exit
-        let altitude = crate::terrain_bridge::compute_surface_altitude(
-            app.world().resource::<FlightState>(),
-            app.world().resource::<PlanetNavState>(),
-        );
-        assert!(altitude > exit_alt, "Altitude should exceed exit threshold");
     }
 
     #[test]
@@ -2775,8 +2598,6 @@ mod tests {
 
         let earth_radius = 6371.0;
         let earth_pos = Vec3::new(149_597_870.7, 0.0, 0.0);
-        let profile = PlanetNoiseProfile::for_planet("Earth");
-        let _entry_distance = earth_radius * (1.0 + profile.entry_altitude_factor);
         // Start 3,000,000 km away (the start of the former deceleration zone)
         let start_pos = earth_pos + Vec3::new(3_000_000.0, 0.0, 0.0);
 
@@ -2808,6 +2629,7 @@ mod tests {
                 orbit_angle: 0.0,
                 world_pos: earth_pos,
             },
+            Transform::default(),
             Visibility::Inherited,
         ));
 
@@ -2817,7 +2639,7 @@ mod tests {
         schedule.add_systems((
             autopilot_flight_system,
             ship_flight_system,
-            crate::planetary_nav::planet_nav_entry_system,
+            enter_system,
         ).chain());
 
         let mut frames_to_stop = 0;
@@ -2988,8 +2810,7 @@ mod tests {
 
         let earth_pos = Vec3::new(100_000.0, 0.0, 0.0);
         let earth_radius = 6371.0;
-        let profile = PlanetNoiseProfile::for_planet("Earth");
-        let entry_alt = earth_radius * profile.entry_altitude_factor;
+        let entry_alt = earth_radius * ENTER_RADII as f32;
 
         // Position ship in space outside entry altitude, facing away
         let ship_start = earth_pos + Vec3::new(entry_alt + 200.0 + earth_radius, 0.0, 0.0);
@@ -3010,6 +2831,7 @@ mod tests {
                 orbit_angle: 0.0,
                 world_pos: earth_pos,
             },
+            Transform::default(),
             Visibility::Inherited,
         ));
         app.world_mut().spawn((crate::components::PilotCamera, Transform::IDENTITY));
@@ -3018,7 +2840,7 @@ mod tests {
         let mut schedule = Schedule::default();
         schedule.add_systems((
             ship_flight_system,
-            crate::planetary_nav::planet_nav_entry_system,
+            enter_system,
         ).chain());
 
         // Press L to toggle landing / inward acceleration ON
@@ -3044,109 +2866,14 @@ mod tests {
                 .resource_mut::<Time>()
                 .advance_by(std::time::Duration::from_millis(50));
             schedule.run(app.world_mut());
-            if app.world().contains_resource::<PlanetNavState>() {
+            if app.world().contains_resource::<Surface>() {
                 break;
             }
         }
 
         assert!(
-            app.world().contains_resource::<PlanetNavState>(),
+            app.world().contains_resource::<Surface>(),
             "L (Land) inward acceleration should carry ship below entry altitude and trigger planetary navigation mode"
-        );
-    }
-
-    #[test]
-    fn test_o_key_orbit_outward_acceleration_and_nav_exit() {
-        let mut app = App::new();
-        app.add_plugins(bevy::input::InputPlugin);
-        app.init_resource::<Time>();
-        app.init_resource::<ButtonInput<KeyCode>>();
-        app.init_resource::<Assets<Mesh>>();
-        app.init_resource::<Assets<StandardMaterial>>();
-        app.init_resource::<Assets<Image>>();
-        app.init_resource::<AutoPilotState>();
-
-        let earth_pos = Vec3::new(100_000.0, 0.0, 0.0);
-        let earth_radius = 6371.0;
-        let profile = PlanetNoiseProfile::for_planet("Earth");
-        let exit_alt = earth_radius * profile.exit_altitude_factor;
-
-        // Position ship inside atmosphere at low altitude (10 km)
-        let ship_start = earth_pos + Vec3::new(10.0 + earth_radius, 0.0, 0.0);
-        let flight_state = FlightState {
-            world_pos: ship_start,
-            ..Default::default()
-        };
-        app.insert_resource(flight_state);
-
-        let earth_entity = app.world_mut().spawn((
-            Planet {
-                index: 3,
-                name: "Earth",
-                radius: earth_radius,
-                orbit_radius: 100_000.0,
-                orbit_speed: 0.0,
-                rotation_speed: 0.0,
-                orbit_angle: 0.0,
-                world_pos: earth_pos,
-            },
-            Visibility::Hidden,
-        )).id();
-
-        app.world_mut().spawn((crate::components::PilotCamera, Transform::IDENTITY));
-        app.world_mut().spawn((Ship, Transform::IDENTITY));
-
-        // Insert PlanetNavState to simulate active planetary navigation
-        app.insert_resource(PlanetNavState {
-            planet_name: "Earth".to_string(),
-            planet_entity: earth_entity,
-            planet_radius: earth_radius,
-            planet_world_pos: earth_pos,
-            altitude_km: 10.0,
-            noise_profile: profile,
-            is_gaseous: false,
-            exit_altitude: exit_alt,
-            terrain_spawned: true,
-        });
-
-        let mut schedule = Schedule::default();
-        schedule.add_systems((
-            ship_flight_system,
-            crate::planetary_nav::planet_nav_sync_frame_and_altitude_system,
-            crate::planetary_nav::planet_nav_exit_system,
-        ).chain());
-
-        // Press O to toggle Orbit / Outward acceleration ON
-        let mut keyboard = ButtonInput::<KeyCode>::default();
-        keyboard.press(KeyCode::KeyO);
-        app.insert_resource(keyboard);
-        app.world_mut()
-            .resource_mut::<Time>()
-            .advance_by(std::time::Duration::from_millis(16));
-        schedule.run(app.world_mut());
-
-        let fs1 = app.world().resource::<FlightState>();
-        assert!(fs1.orbit_active, "Pressing O should toggle orbit_active ON");
-        assert!(fs1.velocity.x > 0.0, "Velocity should accelerate away from Earth (+X direction)");
-
-        // Clear key press and run frames as ship ascends out into space orbit
-        let mut keyboard_idle = ButtonInput::<KeyCode>::default();
-        keyboard_idle.release(KeyCode::KeyO);
-        app.insert_resource(keyboard_idle);
-
-        for _ in 0..800 {
-            app.world_mut()
-                .resource_mut::<Time>()
-                .advance_by(std::time::Duration::from_millis(50));
-            schedule.run(app.world_mut());
-            if !app.world().contains_resource::<PlanetNavState>() {
-                break;
-            }
-        }
-
-        assert!(
-            !app.world().contains_resource::<PlanetNavState>(),
-            "O (Orbit) outward acceleration should ascend the ship past exit altitude and cleanly exit planetary navigation"
         );
     }
 
