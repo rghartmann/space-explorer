@@ -103,6 +103,7 @@ struct PatchData {
     positions: Vec<[f32; 3]>,
     normals: Vec<[f32; 3]>,
     uvs: Vec<[f32; 2]>,
+    cover: Vec<[f32; 2]>,
     detail: Vec<[f32; 4]>,
 }
 
@@ -134,6 +135,7 @@ fn build_patch(field: &HeightField, key: Key) -> PatchData {
         positions: Vec::with_capacity(total),
         normals: Vec::with_capacity(total),
         uvs: Vec::with_capacity(total),
+        cover: Vec::with_capacity(total),
         detail: Vec::with_capacity(total),
     };
     let mut push = |i: usize, j: usize, drop: f64| {
@@ -145,6 +147,7 @@ fn build_patch(field: &HeightField, key: Key) -> PatchData {
         out.positions.push((rel * UNITS_PER_KM).as_vec3().to_array());
         out.normals.push(nrm.as_vec3().to_array());
         out.uvs.push([ground[k] as f32, heights[k] as f32]);
+        out.cover.push(field.canopy(up, ground[k], spacing));
         // Texture coordinates in metres.
         let t = ((base + (p - centre)) * 1000.0).as_vec3();
         out.detail.push([t.x, t.y, t.z, 1.0]);
@@ -330,6 +333,7 @@ pub fn update_terrain(
         mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, data.positions);
         mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, data.normals);
         mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, data.uvs);
+        mesh.insert_attribute(Mesh::ATTRIBUTE_UV_1, data.cover);
         mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, data.detail);
         mesh.insert_indices(Indices::U32(terrain.indices.clone()));
         let mut e = commands.spawn((

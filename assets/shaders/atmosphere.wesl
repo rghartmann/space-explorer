@@ -105,6 +105,30 @@ fn coverage(pos: vec3<f32>, km_per_pixel: f32) -> f32 {
     return smoothstep(0.4, 0.9, c + shape);
 }
 
+// The rainbow of the make-believe world: always opposite the sun, standing on the horizon.
+fn rainbow(ray: vec3<f32>, up: vec3<f32>, sun: vec3<f32>) -> vec3<f32> {
+    let mu = dot(sun, up);
+    // With the sun overhead there is no "opposite side", so lean towards a fixed one.
+    let lean = normalize(cross(up, vec3(0.31, 0.52, 0.79)));
+    let level = normalize(up * mu - sun + lean * 0.2);
+    let centre = normalize(level - up * 0.16);
+    let angle = degrees(acos(clamp(dot(ray, centre), -1.0, 1.0)));
+    // Violet on the inside of the main bow, red outside; the faint outer bow is reversed.
+    let t1 = (angle - 39.6) / 3.0;
+    let t2 = (55.2 - angle) / 4.4;
+    let band1 = smoothstep(0.0, 0.18, t1) * smoothstep(1.0, 0.82, t1);
+    let band2 = smoothstep(0.0, 0.2, t2) * smoothstep(1.0, 0.8, t2);
+    let t = select(t2, t1, band1 > band2);
+    let hue = 0.8 * (1.0 - clamp(t, 0.0, 1.0));
+    let k = fract(vec3(hue) + vec3(1.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0;
+    let color = pow(mix(vec3(1.0), clamp(abs(k) - 1.0, vec3(0.0), vec3(1.0)), 0.92), vec3(2.0));
+    // The sky is a touch brighter inside the bow.
+    let inside = 0.05 * (1.0 - smoothstep(30.0, 40.5, angle));
+    let feet = smoothstep(-0.01, 0.16, dot(ray, up));
+    let day = mix(0.3, 1.0, smoothstep(-0.12, 0.1, mu));
+    return (color * (band1 + 0.32 * band2) + inside) * feet * day;
+}
+
 @fragment
 fn fragment(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     let ndc = vec2(
@@ -231,6 +255,12 @@ fn fragment(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
             light = mix(light, lit, fog);
             through *= 1.0 - fog;
         }
+    }
+
+    if p.fx.z > 0.0 {
+        // Drawn over the sky and far mountains, but behind anything near.
+        let far = smoothstep(6.0, 45.0, scene) * (1.0 - smoothstep(25.0, 160.0, h0));
+        light += rainbow(ray, eye / r0, sun) * far * p.fx.z * 0.02;
     }
 
     let radiance = light * 1.5 * p.sun.w * view.exposure + glow;

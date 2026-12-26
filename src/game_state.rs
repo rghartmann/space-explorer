@@ -176,7 +176,8 @@ fn setup_main_menu(mut commands: Commands) {
         MainMenuUI,
         Text::new(
             "Maps and photos: NASA, JPL-Caltech, USGS, NOAA, DLR, Space Science Institute, ESO, Solar System Scope. \
-             Ground and tree textures: ambientCG, Poly Haven.\nFull credits: README and assets/planets/CREDITS.md",
+             Ground and tree textures: ambientCG, Poly Haven.\nFull credits: README and assets/planets/CREDITS.md\n\
+             For educational purposes only. Not a commercial product. No distribution is allowed.",
         ),
         TextFont { font_size: 12.0.into(), ..default() },
         TextLayout::justify(Justify::Center),

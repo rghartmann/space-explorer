@@ -100,6 +100,7 @@ pub fn surface_flight_system(
     mut flight: ResMut<FlightState>,
     mut ship: Query<&mut Transform, (With<Ship>, Without<PilotCamera>)>,
     mut camera: Query<&mut Transform, (With<PilotCamera>, Without<Ship>)>,
+    obstacles: Option<Res<super::scatter::Obstacles>>,
 ) {
     let s = &mut *surface;
     let dt = time.delta_secs_f64().min(0.05);
@@ -109,7 +110,9 @@ pub fn surface_flight_system(
         mouse_delta = Vec2::ZERO;
     }
 
-    let ground = s.field.as_ref().map_or(0.0, |f| f.surface(s.to_planet(s.up())).height);
+    // Trees and the like count as ground, so the ship rises over them.
+    let over = |pos: DVec3| obstacles.as_ref().map_or(0.0, |o| o.lift(pos));
+    let ground = s.field.as_ref().map_or(0.0, |f| f.surface(s.to_planet(s.up())).height) + over(s.pos);
     s.clearance = s.pos.length() - s.radius - ground - GEAR_HEIGHT;
 
     // A new destination was chosen in the menu: climb out first.
@@ -261,7 +264,7 @@ pub fn surface_flight_system(
     // Never go below the ground, whatever happened above.
     if let Some(f) = &s.field {
         let d = s.pos.normalize();
-        let floor = s.radius + f.surface(s.to_planet(d)).height + GEAR_HEIGHT;
+        let floor = s.radius + f.surface(s.to_planet(d)).height + over(s.pos) + GEAR_HEIGHT;
         if s.pos.length() < floor {
             s.pos = d * floor;
             let into = s.vel.dot(d).min(0.0);

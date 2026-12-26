@@ -196,7 +196,12 @@ impl HeightField {
             return self.cloud_tops(p, keep);
         }
 
+        let land = self.body.fantasy.then(|| super::aphora::land(p, self.seed));
         let (mut h, rough, cell) = match &self.map {
+            _ if land.is_some() => {
+                let l = land.as_ref().unwrap();
+                (l.height, l.rough, super::aphora::DETAIL_FROM)
+            }
             Some(m) => {
                 let (h, r) = m.sample(dir);
                 (h, r, std::f64::consts::TAU * self.radius / m.width as f64)
@@ -252,6 +257,9 @@ impl HeightField {
             }
         }
 
+        if let Some(l) = &land {
+            h = super::aphora::shape(p, h, l, spacing, self.seed);
+        }
         h += self.body.bulge(dir, self.radius);
         let height = if self.body.has_ocean { h.max(0.0) } else { h };
         Sample { height, ground: h }
@@ -293,6 +301,20 @@ impl HeightField {
         green * dense * groups
     }
 
+    pub fn seed(&self) -> u32 {
+        self.seed
+    }
+
+    /// How much forest covers the ground here (0..1) and which colour its leaves
+    /// have (0..1), for painting woods too far away to show single trees.
+    pub fn canopy(&self, dir: DVec3, ground: f64, spacing: f64) -> [f32; 2] {
+        if !self.body.fantasy {
+            return [0.0, 0.0];
+        }
+        let (cover, hue) = super::aphora::canopy(dir * self.radius, ground, spacing, self.seed);
+        [cover as f32, hue as f32]
+    }
+
     /// Elevation used for flying and landing.
     pub fn surface(&self, dir: DVec3) -> Sample {
         self.sample(dir, FINEST_SPACING)
@@ -316,15 +338,22 @@ impl HeightField {
     pub fn flattest_near(&self, dir: DVec3, reach: f64) -> DVec3 {
         let (e, n) = tangents(dir);
         let mut best = (f64::MIN, dir);
-        for i in 0..160 {
-            let r = reach * (i as f64 / 160.0).sqrt() / self.radius;
-            let a = i as f64 * 2.399_963;
-            let d = (dir + e * (r * a.cos()) + n * (r * a.sin())).normalize();
-            let wet = self.body.has_ocean && self.surface(d).ground <= 0.004;
-            let flat = self.normal(d, 0.012).dot(d) + self.normal(d, 0.06).dot(d);
-            let score = flat - if wet { 1.0 } else { 0.0 } - i as f64 * 0.0002;
-            if score > best.0 {
-                best = (score, d);
+        // Over a lake or the sea, look further and further away for a shore.
+        for wider in [1.0, 5.0, 25.0, 125.0, 600.0] {
+            let reach = reach * wider;
+            for i in 0..160 {
+                let r = reach * (i as f64 / 160.0).sqrt() / self.radius;
+                let a = i as f64 * 2.399_963;
+                let d = (dir + e * (r * a.cos()) + n * (r * a.sin())).normalize();
+                let wet = self.body.has_ocean && self.surface(d).ground <= 0.004;
+                let flat = self.normal(d, 0.012).dot(d) + self.normal(d, 0.06).dot(d);
+                let score = flat - if wet { 1.0 } else { 0.0 } - i as f64 * 0.0002;
+                if score > best.0 {
+                    best = (score, d);
+                }
+            }
+            if best.0 > 0.5 || !self.body.has_ocean || reach == 0.0 {
+                break;
             }
         }
         best.1

@@ -17,6 +17,12 @@ import bevy_pbr::render::{
 const PI: f32 = 3.14159265;
 const SNOW: u32 = 4u;
 const SAND: u32 = 3u;
+// Height (km) of the snow on the make-believe world; matches aphora.rs.
+const SNOW_LINE: f32 = 3.3;
+// Leaf colours of the make-believe world; matches aphora.rs.
+const LEAVES = array<vec3<f32>, 8>(
+    vec3(1.0, 0.55, 0.78), vec3(0.95, 0.2, 0.62), vec3(0.62, 0.3, 0.95), vec3(0.25, 0.42, 1.0),
+    vec3(0.1, 0.85, 0.82), vec3(0.55, 0.95, 0.35), vec3(1.0, 0.82, 0.2), vec3(1.0, 0.42, 0.18));
 
 struct TerrainParams {
     centre: vec4<f32>,
@@ -50,6 +56,8 @@ fn map_lod(texels: f32, km_per_pixel: f32, radius_km: f32) -> f32 {
 struct Detail {
     color: vec3<f32>,
     bump: vec3<f32>,
+    // Roughness and ambient occlusion.
+    light: vec2<f32>,
 }
 
 // Position in metres with its screen derivatives, for sharp grazing angles.
@@ -63,25 +71,32 @@ fn triplanar(s: Spot, w: vec3<f32>, tile: f32, layer: u32) -> Detail {
     var d: Detail;
     d.color = vec3(0.0);
     d.bump = vec3(0.0);
+    d.light = vec2(0.0);
     // A gentle, slowly varying shift keeps the repeats from lining up in a grid.
     let shift = textureSampleLevel(noise_map, ground_sampler, s.p / (tile * 150.0), 0.0).rgr - 0.5;
     let p = s.p / tile + shift * 2.2;
     let dx = s.dx / tile;
     let dy = s.dy / tile;
     if w.x > 0.03 {
-        let t = textureSampleGrad(ground_normal, ground_sampler, p.zy, layer, dx.zy, dy.zy).xy * 2.0 - 1.0;
+        let m = textureSampleGrad(ground_normal, ground_sampler, p.zy, layer, dx.zy, dy.zy);
+        let t = m.xy * 2.0 - 1.0;
         d.color += w.x * textureSampleGrad(ground_color, ground_sampler, p.zy, layer, dx.zy, dy.zy).rgb;
         d.bump += w.x * vec3(0.0, t.y, t.x);
+        d.light += w.x * m.zw;
     }
     if w.y > 0.03 {
-        let t = textureSampleGrad(ground_normal, ground_sampler, p.xz, layer, dx.xz, dy.xz).xy * 2.0 - 1.0;
+        let m = textureSampleGrad(ground_normal, ground_sampler, p.xz, layer, dx.xz, dy.xz);
+        let t = m.xy * 2.0 - 1.0;
         d.color += w.y * textureSampleGrad(ground_color, ground_sampler, p.xz, layer, dx.xz, dy.xz).rgb;
         d.bump += w.y * vec3(t.x, 0.0, t.y);
+        d.light += w.y * m.zw;
     }
     if w.z > 0.03 {
-        let t = textureSampleGrad(ground_normal, ground_sampler, p.xy, layer, dx.xy, dy.xy).xy * 2.0 - 1.0;
+        let m = textureSampleGrad(ground_normal, ground_sampler, p.xy, layer, dx.xy, dy.xy);
+        let t = m.xy * 2.0 - 1.0;
         d.color += w.z * textureSampleGrad(ground_color, ground_sampler, p.xy, layer, dx.xy, dy.xy).rgb;
         d.bump += w.z * vec3(t.x, t.y, 0.0);
+        d.light += w.z * m.zw;
     }
     return d;
 }
@@ -106,6 +121,7 @@ fn ground(s: Spot, w: vec3<f32>, metres_per_pixel: f32, layer: u32, mean: vec3<f
         e.color = mean * gray_of(e.color) / max(gray_of(mean), 0.02);
         d.color = mix(d.color, e.color, blend);
         d.bump = mix(d.bump, e.bump, blend);
+        d.light = mix(d.light, e.light, blend);
     }
     return d;
 }
@@ -140,7 +156,18 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let near = 1.0 - smoothstep(0.05, 3.0, km_per_pixel);
     let uv = map_uv(dir) + wobble * near * 1.6 / texels;
     var macro_color = textureSampleLevel(color_map, map_sampler, uv, map_lod(texels, km_per_pixel, radius_km)).rgb * params.look.x;
-    macro_color = mix(vec3(dot(macro_color, vec3(0.2126, 0.7152, 0.0722))), macro_color, params.look.z);
+    macro_color = max(mix(vec3(dot(macro_color, vec3(0.2126, 0.7152, 0.0722))), macro_color, params.look.z), vec3(0.0));
+    // The make-believe world: snow, beaches and water are placed by height, not by a map.
+    let fantasy = params.look.w > 1.5;
+    let earthy = f32(params.layers.z == 1u && !fantasy);
+    var snowy = 0.0;
+    var beach = 0.0;
+    if fantasy {
+        snowy = smoothstep(-0.3, 0.3, in.uv.y - SNOW_LINE + wobble.x * 1.2 - slope * 0.9);
+        beach = (1.0 - smoothstep(0.0015, 0.006, in.uv.x + wobble.y * 0.002)) * (1.0 - smoothstep(0.15, 0.4, slope));
+        macro_color = mix(macro_color, vec3(0.62, 0.47, 0.33), beach);
+        macro_color = mix(macro_color, vec3(0.86, 0.88, 0.97), snowy);
+    }
     let luma = dot(macro_color, vec3(0.2126, 0.7152, 0.0722));
 
     var albedo = macro_color;
@@ -175,7 +202,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         var w = pow(abs(n), vec3(5.0));
         w = w / (w.x + w.y + w.z);
         var layer = params.layers.x;
-        if params.layers.z == 1u {
+        if fantasy {
+            if snowy > 0.5 {
+                layer = SNOW;
+            } else if beach > 0.5 {
+                layer = SAND;
+            }
+        } else if params.layers.z == 1u {
             // Pick Earth's ground cover from the satellite colour.
             if luma > 0.45 {
                 layer = SNOW;
@@ -186,30 +219,37 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let break_up = wobble.x * 0.25;
         let cliff = smoothstep(0.16, 0.34, slope + break_up);
         var mean = textureSampleLevel(ground_color, ground_sampler, vec2(0.5), layer, 10.0).rgb;
+        var usual = textureSampleLevel(ground_normal, ground_sampler, vec2(0.5), layer, 10.0).zw;
         var d = ground(spot, w, m_per_pixel, layer, mean);
         if cliff > 0.01 {
             let rm = textureSampleLevel(ground_color, ground_sampler, vec2(0.5), params.layers.y, 10.0).rgb;
             let r = ground(spot, w, m_per_pixel, params.layers.y, rm);
             d.color = mix(d.color, r.color, cliff);
             d.bump = mix(d.bump, r.bump * 1.3, cliff);
+            d.light = mix(d.light, r.light, cliff);
             mean = mix(mean, rm, cliff);
+            usual = mix(usual, textureSampleLevel(ground_normal, ground_sampler, vec2(0.5), params.layers.y, 10.0).zw, cliff);
         }
         // Keep the map's hue and let the photo texture supply the variation.
         let fade = 1.0 - smoothstep(40.0, 900.0, m_per_pixel);
         // Only Earth's textures lend their own hues; elsewhere the map's colour rules.
         let gray = vec3(dot(d.color, vec3(0.2126, 0.7152, 0.0722)) / max(dot(mean, vec3(0.2126, 0.7152, 0.0722)), 0.02));
-        d.color = mix(gray * mean, d.color, mix(0.12, 1.0, f32(params.layers.z)));
+        d.color = mix(gray * mean, d.color, mix(0.12, 1.0, earthy));
         let tinted = macro_color * pow(clamp(d.color / max(mean, vec3(0.02)), vec3(0.1), vec3(3.0)), vec3(1.35));
         albedo = mix(macro_color, tinted, fade);
         let mean_luma = max(dot(mean, vec3(0.2126, 0.7152, 0.0722)), 0.02);
         let own = d.color * mix(1.0, luma / mean_luma, 0.75);
         let close = 1.0 - smoothstep(0.1, 2.0, m_per_pixel);
-        albedo = mix(albedo, own, close * mix(0.3, 0.6, f32(params.layers.z)));
+        albedo = mix(albedo, own, close * mix(0.3, 0.6, earthy) * select(1.0, 0.4, fantasy));
         // Patchiness at the scale of fields and hillsides.
         albedo *= 1.0 + near * wobble.y * 0.5;
         bump = d.bump * fade;
+        // Hollows between stones and blades are shaded, and smooth spots catch the light.
+        let grain = fade * (1.0 - smoothstep(0.3, 6.0, m_per_pixel));
+        albedo *= mix(1.0, clamp(d.light.y / max(usual.y, 0.3), 0.0, 1.12), grain * 0.9);
+        rough = clamp(rough + (d.light.x - usual.x) * 0.9 * grain, 0.2, 1.0);
 
-        if params.look.w > 0.0 {
+        if abs(params.look.w - 1.0) < 0.5 {
             // Io's dark lakes are crusted lava, glowing through the cracks.
             let lake = smoothstep(0.13, 0.06, luma + wobble.y * 0.03) * (1.0 - cliff);
             if lake > 0.0 {
@@ -225,6 +265,37 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             }
         }
 
+        if fantasy {
+            // Meadows full of flowers: single blooms up close, a wash of colour from afar.
+            let speck = textureSampleLevel(noise_map, ground_sampler, p / 1.3, 0.0).g
+                * textureSampleLevel(noise_map, ground_sampler, p.zxy / 0.83, 0.0).g * 2.0;
+            let clump = textureSampleLevel(noise_map, ground_sampler, p / 110.0, 0.0).r
+                + 0.5 * (textureSampleLevel(noise_map, ground_sampler, p / 23.0, 0.0).r - 0.5);
+            let which = textureSampleLevel(noise_map, ground_sampler, p / 1024.0, 0.0).g;
+            let petal = mix(mix(vec3(1.0, 0.78, 0.12), vec3(1.0, 0.25, 0.55), smoothstep(0.42, 0.5, which)),
+                vec3(0.95, 0.95, 1.0), smoothstep(0.56, 0.62, which));
+            let meadow = smoothstep(0.5, 0.66, clump) * (1.0 - cliff) * (1.0 - snowy) * (1.0 - beach);
+            let single = smoothstep(0.68, 0.76, speck) * (1.0 - smoothstep(0.03, 0.3, m_per_pixel));
+            let wash = 0.2 * smoothstep(0.02, 0.3, m_per_pixel) * (1.0 - smoothstep(1.5, 8.0, m_per_pixel));
+            albedo = mix(albedo, petal, meadow * max(single * 0.9, wash));
+            // Woods too far away to show their trees are painted on the ground.
+            @if(VERTEX_UVS_B) {
+                let hue = clamp(in.uv_b.y, 0.0, 0.999) * 8.0;
+                let leaf = mix(LEAVES[u32(hue)], LEAVES[min(u32(hue) + 1u, 7u)], smoothstep(0.35, 0.65, fract(hue)));
+                let tufts = textureSampleLevel(noise_map, ground_sampler, p / 330.0, 0.0).r
+                    + 0.6 * (textureSampleLevel(noise_map, ground_sampler, p / 61.0, 0.0).g - 0.5) * (1.0 - smoothstep(4.0, 30.0, m_per_pixel));
+                let edge = textureSampleLevel(noise_map, ground_sampler, p / 2048.0, 0.0).r
+                    + 0.5 * textureSampleLevel(noise_map, ground_sampler, p / 8192.0, 0.0).g;
+                let wood = smoothstep(0.5, 0.72, in.uv_b.x * 0.7 + tufts * 0.35 + edge * 0.3) * (1.0 - cliff) * (1.0 - snowy) * (1.0 - beach)
+                    * smoothstep(55.0, 110.0, dist);
+                // Single crowns catch the light until they are too small to tell apart.
+                let crowns = textureSampleLevel(noise_map, ground_sampler, p / 95.0, 0.0).g;
+                let shade = mix(0.55 + 0.9 * crowns, 1.0, smoothstep(2.0, 9.0, m_per_pixel)) * (0.75 + 0.5 * tufts);
+                albedo = mix(albedo, mix(leaf * leaf, vec3(gray_of(leaf * leaf)), 0.25) * 0.36 * shade, wood * 0.88);
+                bump = mix(bump, (vec3(crowns, tufts, crowns) - 0.5) * 1.1, wood * (1.0 - smoothstep(2.0, 20.0, m_per_pixel)));
+            }
+        }
+
         if params.layers.z == 1u {
             let depth_m = -in.uv.x * 1000.0;
             let water = smoothstep(-0.5, 0.5, depth_m);
@@ -232,7 +303,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
                 let shallow = vec3(0.03, 0.17, 0.19);
                 let deep = vec3(0.004, 0.018, 0.045);
                 var sea = mix(shallow, deep, 1.0 - exp(-max(depth_m, 0.0) / 18.0));
-                sea = mix(sea, macro_color, 0.35 * smoothstep(1.0, 20.0, km_per_pixel));
+                if fantasy {
+                    // Clear turquoise shallows over deep violet-blue.
+                    sea = mix(vec3(0.03, 0.42, 0.38), vec3(0.012, 0.02, 0.16),
+                        1.0 - exp(-max(depth_m, 0.0) / mix(14.0, 500.0, smoothstep(0.05, 4.0, km_per_pixel))));
+                } else {
+                    sea = mix(sea, macro_color, 0.35 * smoothstep(1.0, 20.0, km_per_pixel));
+                }
                 albedo = mix(albedo, sea, water);
                 // Two layers of drifting ripples; averaged into roughness far away.
                 let calm = 1.0 - smoothstep(0.3, 30.0, m_per_pixel);
@@ -251,7 +328,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             let dark = smoothstep(0.08, -0.12, dot(up, params.sun.xyz));
             let texels_n = f32(textureDimensions(night_map).x);
             let lights = textureSampleLevel(night_map, map_sampler, map_uv(dir), map_lod(texels_n, km_per_pixel, radius_km)).rgb;
-            emissive = max(lights - 0.03, vec3(0.0)) * vec3(1.0, 0.78, 0.5) * dark * params.misc.z * smoothstep(0.1, 1.5, km_per_pixel);
+            emissive += max(lights - 0.03, vec3(0.0)) * vec3(1.0, 0.78, 0.5) * dark * params.misc.z * smoothstep(0.1, 1.5, km_per_pixel);
         }
     }
 

@@ -1263,7 +1263,7 @@ pub fn setup_scene(
         .id();
     spawn_planet_area_light(&mut commands, eris_entity, eris_pos, 1163.0);
 
-    // --- PLANET APHORA (48.5 AU - SATURN-LIKE PLANET WITH 2 RINGS & POPULATED BY DRAGONS) ---
+    // --- PLANET APHORA (48.5 AU - MAKE-BELIEVE WORLD WITH 2 RINGS, POPULATED BY DRAGONS) ---
     let aphora_orbit_radius = 48.5 * AU; // 7,255,496,728.9 km (just outside solar system, close to Makemake)
     let aphora_orbit_speed = 0.00044;
     let aphora_angle = next_orbit_angle();
@@ -1275,7 +1275,6 @@ pub fn setup_scene(
     let aphora_tex: Handle<Image> = asset_server.load("textures/aphora.png");
     let aphora_mesh = meshes.add(create_uv_sphere(52000.0, 192, 96));
     let aphora_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.92, 0.86, 0.96),
         base_color_texture: Some(aphora_tex.clone()),
         perceptual_roughness: 0.65,
         reflectance: 0.35,
@@ -1296,7 +1295,7 @@ pub fn setup_scene(
             },
             Mesh3d(aphora_mesh),
             MeshMaterial3d(aphora_mat),
-            Transform::from_translation(aphora_pos).with_scale(Vec3::new(1.0, 0.91, 1.0)),
+            Transform::from_translation(aphora_pos),
         ))
         .id();
     spawn_planet_area_light(&mut commands, aphora_entity, aphora_pos, 52000.0);
@@ -1360,7 +1359,7 @@ pub fn setup_scene(
         (63000.0, -0.08, 0.32, 0.8, 16.0),
     ];
 
-    for &(orbit_r, speed, tilt, phase, scale) in &dragon_configs {
+    for (i, &(orbit_r, speed, tilt, phase, scale)) in dragon_configs.iter().enumerate() {
         let dragon_entity = commands
             .spawn((
                 FlyingDragon {
@@ -1370,6 +1369,7 @@ pub fn setup_scene(
                     tilt,
                     phase_offset: phase,
                 },
+                crate::surface::Dragon::new(i + 2, phase),
                 WorldAssetRoot(dragon_scene_handle.clone()),
                 Transform::from_scale(Vec3::splat(scale)),
             ))

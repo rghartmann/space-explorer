@@ -27,6 +27,10 @@ use crate::scene::ScenePlugin;
 use crate::surface::SurfacePlugin;
 
 fn main() {
+    if std::env::args().any(|a| a == "--bake-aphora") {
+        surface::aphora::bake();
+        return;
+    }
     let mut app = App::new();
     app
         .insert_resource(ClearColor(Color::srgb(0.001, 0.001, 0.003)))

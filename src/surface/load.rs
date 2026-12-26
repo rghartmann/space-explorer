@@ -82,18 +82,42 @@ pub fn load_ground() -> GroundTextures {
     const SIZE: u32 = 1024;
     let dir = asset_dir().join("ground");
     let mut complete = true;
-    let mut layer = |name: &str, srgb: bool, fallback: [u8; 4]| {
+    let mut layer = |name: &str, fallback: [u8; 4]| {
         let img = open(dir.join(name)).map(|i| i.into_rgba8());
-        let raw = match img {
+        match img {
             Some(i) if i.dimensions() == (SIZE, SIZE) => i.into_raw(),
             _ => {
                 complete = false;
                 fallback.repeat((SIZE * SIZE) as usize)
             }
-        };
-        Pixels::with_mips(SIZE, SIZE, 4, raw, srgb)
+        }
     };
-    let color = GROUND_LAYERS.iter().map(|n| layer(&format!("{n}_color.jpg"), true, [128, 128, 128, 255])).collect();
-    let normal = GROUND_LAYERS.iter().map(|n| layer(&format!("{n}_normal.jpg"), false, [128, 128, 255, 255])).collect();
+    let color = GROUND_LAYERS
+        .iter()
+        .map(|n| Pixels::with_mips(SIZE, SIZE, 4, layer(&format!("{n}_color.jpg"), [128, 128, 128, 255]), true))
+        .collect();
+    // Beside each normal go the layer's roughness (blue) and ambient occlusion (alpha).
+    let normal = GROUND_LAYERS
+        .iter()
+        .map(|n| {
+            let mut raw = layer(&format!("{n}_normal.jpg"), [128, 128, 255, 255]);
+            let light = open(dir.join(format!("{n}_light.jpg"))).map(|i| i.into_rgba8()).filter(|i| i.dimensions() == (SIZE, SIZE));
+            match light {
+                Some(l) => {
+                    for (px, l) in raw.chunks_exact_mut(4).zip(l.as_raw().chunks_exact(4)) {
+                        px[2] = l[1];
+                        px[3] = l[0];
+                    }
+                }
+                None => {
+                    for px in raw.chunks_exact_mut(4) {
+                        px[2] = 200;
+                        px[3] = 255;
+                    }
+                }
+            }
+            Pixels::with_mips(SIZE, SIZE, 4, raw, false)
+        })
+        .collect();
     GroundTextures { color, normal, complete }
 }

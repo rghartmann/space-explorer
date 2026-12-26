@@ -5,8 +5,10 @@
 //! around the ship. Rendering uses `UNITS_PER_KM`, so the 20 m ship and a
 //! 12,000 km planet share one consistent scale.
 
+pub mod aphora;
 pub mod bodies;
 mod dragons;
+pub use dragons::Dragon;
 mod effects;
 pub mod flight;
 pub mod height;
@@ -227,7 +229,7 @@ pub fn enter_system(
         pool.spawn(async move {
             let mut maps = load::load_maps(body);
             let mut field = HeightField::new(body, radius as f64, maps.height.take());
-            if body.has_ocean {
+            if body.has_ocean && !body.fantasy {
                 field.cover = maps.color.shrunk(2048);
             }
             (field, maps)
@@ -291,7 +293,7 @@ fn build_world(
         extension: TerrainExt {
             params: TerrainParams {
                 layers: UVec4::new(body.ground as u32, body.cliff as u32, body.has_ocean as u32, body.gas as u32),
-                look: Vec4::new(gain, body.fallback_relief as f32, body.vivid, if body.name == "Io" { 1.0 } else { 0.0 }),
+                look: Vec4::new(gain, body.fallback_relief as f32, body.vivid, if body.fantasy { 2.0 } else if body.name == "Io" { 1.0 } else { 0.0 }),
                 cloud_tint: body.clouds.map_or(Vec4::ONE, |c| c.color.extend(1.0)),
                 misc: Vec4::new(
                     body.clouds.map_or(0.0, |c| c.altitude),
@@ -469,6 +471,7 @@ fn place_world(
             p.shape.w = now;
             p.fx.x = s.heating;
             p.fx.y = if s.body.gas { 3.0 } else { 1.0 };
+            p.fx.z = if s.body.fantasy { 1.0 } else { 0.0 };
             p.to_planet = to_planet;
         }
     }

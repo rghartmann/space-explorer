@@ -7,7 +7,7 @@ A game for curious kids (and their parents): fly a spaceship around the solar sy
 - **Fly from space to the ground in one go.** The same terrain covers the view from orbit and the pebbles under the ship, drawn at true scale.
 - **Stand on real landscapes.** Earth, the Moon, Mars, Mercury, Venus, Ceres, Pluto and Charon use real elevation maps and photo mosaics from NASA, USGS and partners. Fine detail below the maps' resolution is generated.
 - **Visit famous places.** Landing picks a sunlit spot such as Apollo 11's landing site, Olympus Mons or the Himalayas, and tells you something about it.
-- **Dive into the giants.** Jupiter, Saturn, Uranus and Neptune have no ground, so you fly among their clouds. Aphora is a make-believe world with dragons.
+- **Dive into the giants.** Jupiter, Saturn, Uranus and Neptune have no ground, so you fly among their clouds. Aphora is a make-believe world you can land on: trees of every colour, lakes and rivers, glowing crystals and giant mushrooms, a rainbow that never fades, and dragons that fly along with you.
 
 Some things are best guesses: Io and Europa have no global elevation maps, so their hills and cracks are derived from photographs. Haumea, Makemake and Eris have never been seen up close and are imagined. Planets look larger from far away than they really would, so that you can find them.
 
@@ -45,6 +45,10 @@ You cannot crash: the ship slows down by itself near the ground.
 | `src/display.rs` | Lowers the 3D resolution when the computer cannot keep up; text stays sharp |
 | `src/flight.rs` | Open-space flight and autopilot |
 | `scripts/generate_world_maps.py` | Generates the maps that do not exist in reality |
+| `cargo run -- --bake-aphora` | Redraws Aphora's maps from the game's own terrain |
+| `scripts/export_dragon.py` | Rebuilds the dragon model with baked textures (Blender) |
+| `scripts/generate_dragon_sounds.py` | Synthesises the dragon sounds |
+| `scripts/make_ground_light_maps.py` | Packs roughness and occlusion maps for the ground textures |
 | `src/autoplay.rs` | Plays scripted flights and saves screenshots |
 
 ```sh
@@ -103,3 +107,7 @@ This project incorporates public domain science datasets, NASA planetary maps, a
 ## License
 
 This project is open-source under the MIT License. Planetary imagery and astronomical datasets remain subject to their respective NASA/JPL/ESO public domain attributions.
+
+## Disclaimer
+
+This game is for educational purposes only. It is not a commercial product, and no distribution is allowed.

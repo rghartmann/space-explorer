@@ -36,7 +36,6 @@ impl Plugin for FlightPlugin {
                         orbit_moons_system,
                         orbit_asteroids_system,
                         animate_flying_dragons_system,
-                        play_dragon_animations_system,
                     ),
                     autopilot_input_system,
                     // Near a world, `surface::flight` takes over.
@@ -1448,14 +1447,6 @@ pub fn animate_flying_dragons_system(
 
         transform.translation = final_pos;
         transform.rotation = rot;
-    }
-}
-
-pub fn play_dragon_animations_system(
-    mut player_query: Query<&mut AnimationPlayer, Added<AnimationPlayer>>,
-) {
-    for mut player in &mut player_query {
-        player.play(AnimationNodeIndex::new(0)).repeat();
     }
 }
 
