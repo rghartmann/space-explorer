@@ -347,8 +347,8 @@ fn scatter(
     let spot = models.cleared.map(|c| rot * c);
     for (f, mut t, mut v) in &mut items {
         let at = rot * f.pos;
-        t.translation = ((at - s.pos) * UNITS_PER_KM).as_vec3();
-        t.rotation = turned * f.turn;
+        let translation = ((at - s.pos) * UNITS_PER_KM).as_vec3();
+        t.set_if_neq(Transform { translation, rotation: turned * f.turn, ..*t });
         let obstacle = f.solid.map(|(radius, height)| Obstacle { at, radius, height });
         let room = CLEARING + obstacle.map_or(0.0, |o| o.reach());
         let blocked = spot.is_some_and(|c| (at - c * at.length()).length() < room);

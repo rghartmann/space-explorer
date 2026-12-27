@@ -300,8 +300,8 @@ pub fn setup_scene(
     // Begin above the sunlit side of Earth, with the planet filling the view.
     let (initial_spawn_pos, initial_ship_rot) = starting_view(earth_pos);
 
-    flight_state.world_pos = initial_spawn_pos;
-    flight_state.previous_pos = initial_spawn_pos;
+    flight_state.world_pos = initial_spawn_pos.as_dvec3();
+    flight_state.previous_pos = initial_spawn_pos.as_dvec3();
 
     let ship_entity = commands
         .spawn((
@@ -494,9 +494,9 @@ pub fn setup_scene(
                 radius: 2439.7,
                 orbit_radius: mercury_orbit_radius,
                 orbit_speed: mercury_orbit_speed,
-                orbit_angle: mercury_angle,
+                orbit_angle: mercury_angle as f64,
                 rotation_speed: 0.00005, // 58.65d spin
-                world_pos: mercury_pos,
+                world_pos: mercury_pos.as_dvec3(),
             },
             Mesh3d(mercury_mesh),
             MeshMaterial3d(mercury_mat),
@@ -531,9 +531,9 @@ pub fn setup_scene(
                 radius: 6051.8,
                 orbit_radius: venus_orbit_radius,
                 orbit_speed: venus_orbit_speed,
-                orbit_angle: venus_angle,
+                orbit_angle: venus_angle as f64,
                 rotation_speed: -0.00001, // Retrograde spin (243d)
-                world_pos: venus_pos,
+                world_pos: venus_pos.as_dvec3(),
             },
             Mesh3d(venus_mesh),
             MeshMaterial3d(venus_mat),
@@ -561,9 +561,9 @@ pub fn setup_scene(
                 radius: 6371.0,
                 orbit_radius: earth_orbit_radius,
                 orbit_speed: earth_orbit_speed,
-                orbit_angle: earth_angle,
+                orbit_angle: earth_angle as f64,
                 rotation_speed: 0.002, // 24h spin
-                world_pos: earth_pos,
+                world_pos: earth_pos.as_dvec3(),
             },
             Mesh3d(earth_mesh),
             MeshMaterial3d(earth_mat),
@@ -618,9 +618,9 @@ pub fn setup_scene(
                 radius: 1737.4,
                 orbit_radius: moon_orbit_radius,
                 orbit_speed: moon_orbit_speed,
-                orbit_angle: moon_angle,
+                orbit_angle: moon_angle as f64,
                 rotation_speed: 0.0547, // Synchronous rotation
-                world_pos: moon_pos,
+                world_pos: moon_pos.as_dvec3(),
             },
             Mesh3d(moon_mesh),
             MeshMaterial3d(moon_mat),
@@ -655,9 +655,9 @@ pub fn setup_scene(
                 radius: 3389.5,
                 orbit_radius: mars_orbit_radius,
                 orbit_speed: mars_orbit_speed,
-                orbit_angle: mars_angle,
+                orbit_angle: mars_angle as f64,
                 rotation_speed: 0.0019, // 24.6h spin
-                world_pos: mars_pos,
+                world_pos: mars_pos.as_dvec3(),
             },
             Mesh3d(mars_mesh),
             MeshMaterial3d(mars_mat),
@@ -692,9 +692,9 @@ pub fn setup_scene(
                 radius: 473.0,
                 orbit_radius: ceres_orbit_radius,
                 orbit_speed: ceres_orbit_speed,
-                orbit_angle: ceres_angle,
+                orbit_angle: ceres_angle as f64,
                 rotation_speed: 0.005, // 9h spin
-                world_pos: ceres_pos,
+                world_pos: ceres_pos.as_dvec3(),
             },
             Mesh3d(ceres_mesh),
             MeshMaterial3d(ceres_mat),
@@ -771,7 +771,7 @@ pub fn setup_scene(
                 radius: ast_radius,
                 rotation_axis: rot_axis,
                 rotation_speed: rot_speed,
-                world_pos: ast_pos,
+                world_pos: ast_pos.as_dvec3(),
             },
             Mesh3d(mesh_handle),
             MeshMaterial3d(asteroid_base_mat.clone()),
@@ -805,9 +805,9 @@ pub fn setup_scene(
                 radius: 69911.0,
                 orbit_radius: jupiter_orbit_radius,
                 orbit_speed: jupiter_orbit_speed,
-                orbit_angle: jupiter_angle,
+                orbit_angle: jupiter_angle as f64,
                 rotation_speed: 0.00726, // 9.92h fast spin
-                world_pos: jupiter_pos,
+                world_pos: jupiter_pos.as_dvec3(),
             },
             Mesh3d(jupiter_mesh),
             MeshMaterial3d(jupiter_mat),
@@ -841,9 +841,9 @@ pub fn setup_scene(
                 radius: 1821.6,
                 orbit_radius: io_orbit_radius,
                 orbit_speed: io_orbit_speed,
-                orbit_angle: io_angle,
+                orbit_angle: io_angle as f64,
                 rotation_speed: 0.00169, // Tidally locked
-                world_pos: io_pos,
+                world_pos: io_pos.as_dvec3(),
             },
             Mesh3d(io_mesh),
             MeshMaterial3d(io_mat),
@@ -877,9 +877,9 @@ pub fn setup_scene(
                 radius: 1560.8,
                 orbit_radius: europa_orbit_radius,
                 orbit_speed: europa_orbit_speed,
-                orbit_angle: europa_angle,
+                orbit_angle: europa_angle as f64,
                 rotation_speed: 0.00084, // Tidally locked
-                world_pos: europa_pos,
+                world_pos: europa_pos.as_dvec3(),
             },
             Mesh3d(europa_mesh),
             MeshMaterial3d(europa_mat),
@@ -914,9 +914,9 @@ pub fn setup_scene(
                 radius: 58232.0,
                 orbit_radius: saturn_orbit_radius,
                 orbit_speed: saturn_orbit_speed,
-                orbit_angle: saturn_angle,
+                orbit_angle: saturn_angle as f64,
                 rotation_speed: 0.00683, // 10.55h spin
-                world_pos: saturn_pos,
+                world_pos: saturn_pos.as_dvec3(),
             },
             Mesh3d(saturn_mesh),
             MeshMaterial3d(saturn_mat),
@@ -1031,9 +1031,9 @@ pub fn setup_scene(
                 radius: 25362.0,
                 orbit_radius: uranus_orbit_radius,
                 orbit_speed: uranus_orbit_speed,
-                orbit_angle: uranus_angle,
+                orbit_angle: uranus_angle as f64,
                 rotation_speed: -0.00418, // Retrograde spin 17.24h
-                world_pos: uranus_pos,
+                world_pos: uranus_pos.as_dvec3(),
             },
             Mesh3d(uranus_mesh),
             MeshMaterial3d(uranus_mat),
@@ -1068,9 +1068,9 @@ pub fn setup_scene(
                 radius: 24622.0,
                 orbit_radius: neptune_orbit_radius,
                 orbit_speed: neptune_orbit_speed,
-                orbit_angle: neptune_angle,
+                orbit_angle: neptune_angle as f64,
                 rotation_speed: 0.00447, // 16.11h spin
-                world_pos: neptune_pos,
+                world_pos: neptune_pos.as_dvec3(),
             },
             Mesh3d(neptune_mesh),
             MeshMaterial3d(neptune_mat),
@@ -1105,9 +1105,9 @@ pub fn setup_scene(
                 radius: 1188.3,
                 orbit_radius: pluto_orbit_radius,
                 orbit_speed: pluto_orbit_speed,
-                orbit_angle: pluto_angle,
+                orbit_angle: pluto_angle as f64,
                 rotation_speed: 0.00047, // 6.39d spin
-                world_pos: pluto_pos,
+                world_pos: pluto_pos.as_dvec3(),
             },
             Mesh3d(pluto_mesh),
             MeshMaterial3d(pluto_mat),
@@ -1141,9 +1141,9 @@ pub fn setup_scene(
                 radius: 606.0,
                 orbit_radius: charon_orbit_radius,
                 orbit_speed: charon_orbit_speed,
-                orbit_angle: charon_angle,
+                orbit_angle: charon_angle as f64,
                 rotation_speed: 0.00047, // Tidally locked
-                world_pos: charon_pos,
+                world_pos: charon_pos.as_dvec3(),
             },
             Mesh3d(charon_mesh),
             MeshMaterial3d(charon_mat),
@@ -1178,9 +1178,9 @@ pub fn setup_scene(
                 radius: 1050.0,
                 orbit_radius: haumea_orbit_radius,
                 orbit_speed: haumea_orbit_speed,
-                orbit_angle: haumea_angle,
+                orbit_angle: haumea_angle as f64,
                 rotation_speed: 0.01840, // Ultra-fast 3.91h spin!
-                world_pos: haumea_pos,
+                world_pos: haumea_pos.as_dvec3(),
             },
             Mesh3d(haumea_mesh),
             MeshMaterial3d(haumea_mat),
@@ -1215,9 +1215,9 @@ pub fn setup_scene(
                 radius: 715.0,
                 orbit_radius: makemake_orbit_radius,
                 orbit_speed: makemake_orbit_speed,
-                orbit_angle: makemake_angle,
+                orbit_angle: makemake_angle as f64,
                 rotation_speed: 0.00320, // 22.48h spin
-                world_pos: makemake_pos,
+                world_pos: makemake_pos.as_dvec3(),
             },
             Mesh3d(makemake_mesh),
             MeshMaterial3d(makemake_mat),
@@ -1252,9 +1252,9 @@ pub fn setup_scene(
                 radius: 1163.0,
                 orbit_radius: eris_orbit_radius,
                 orbit_speed: eris_orbit_speed,
-                orbit_angle: eris_angle,
+                orbit_angle: eris_angle as f64,
                 rotation_speed: 0.00278, // 25.90h spin
-                world_pos: eris_pos,
+                world_pos: eris_pos.as_dvec3(),
             },
             Mesh3d(eris_mesh),
             MeshMaterial3d(eris_mat),
@@ -1289,9 +1289,9 @@ pub fn setup_scene(
                 radius: 52000.0,
                 orbit_radius: aphora_orbit_radius,
                 orbit_speed: aphora_orbit_speed,
-                orbit_angle: aphora_angle,
+                orbit_angle: aphora_angle as f64,
                 rotation_speed: 0.0075,
-                world_pos: aphora_pos,
+                world_pos: aphora_pos.as_dvec3(),
             },
             Mesh3d(aphora_mesh),
             MeshMaterial3d(aphora_mat),
@@ -1409,7 +1409,7 @@ pub fn setup_scene(
 
         commands.spawn((
             SpaceDust {
-                world_pos: Vec3::new(dx, y, dz),
+                world_pos: Vec3::new(dx, y, dz).as_dvec3(),
                 size_scale: scale,
             },
             Mesh3d(dust_particle_mesh.clone()),

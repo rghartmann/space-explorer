@@ -1,5 +1,6 @@
 use bevy::ecs::message::MessageReader;
 use bevy::input::mouse::MouseMotion;
+use bevy::math::DVec3;
 use bevy::prelude::*;
 use bevy::ui_widgets::Activate;
 
@@ -90,46 +91,6 @@ pub fn compute_warp_speed_cap(distance_km: f32) -> f32 {
     }
 }
 
-#[allow(dead_code)]
-pub fn get_nearest_celestial_distance(
-    pos: Vec3,
-    sun_query: &Query<&Sun>,
-    planet_query: &Query<&Planet>,
-    moon_query: &Query<&Moon>,
-) -> f32 {
-    let mut min_dist = f32::MAX;
-
-    for sun in sun_query {
-        let dist = pos.length();
-        let surface_dist = (dist - sun.radius).max(0.0);
-        if surface_dist < min_dist {
-            min_dist = surface_dist;
-        }
-    }
-
-    for planet in planet_query {
-        let dist = pos.distance(planet.world_pos);
-        let surface_dist = (dist - planet.radius).max(0.0);
-        if surface_dist < min_dist {
-            min_dist = surface_dist;
-        }
-    }
-
-    for moon in moon_query {
-        let dist = pos.distance(moon.world_pos);
-        let surface_dist = (dist - moon.radius).max(0.0);
-        if surface_dist < min_dist {
-            min_dist = surface_dist;
-        }
-    }
-
-    if min_dist == f32::MAX {
-        1_000_000_000.0
-    } else {
-        min_dist
-    }
-}
-
 pub fn rotation_looking_to(dir: Vec3) -> Quat {
     let dir = dir.normalize_or_zero();
     if dir == Vec3::ZERO {
@@ -147,10 +108,10 @@ pub fn get_celestial_target_full_info(
     sun_query: &Query<&Sun>,
     planet_query: &Query<&Planet>,
     moon_query: &Query<&Moon>,
-) -> Option<(Vec3, f32, &'static str, Option<usize>)> {
+) -> Option<(DVec3, f32, &'static str, Option<usize>)> {
     if destination_name == "Sun" || (destination_name.is_empty() && destination_idx == 0) {
         let sun = sun_query.iter().next()?;
-        return Some((Vec3::ZERO, sun.radius, "Sun", None));
+        return Some((DVec3::ZERO, sun.radius, "Sun", None));
     }
 
     if !destination_name.is_empty() {
@@ -197,7 +158,7 @@ pub fn get_celestial_target_info(
     sun_query: &Query<&Sun>,
     planet_query: &Query<&Planet>,
     moon_query: &Query<&Moon>,
-) -> Option<(Vec3, f32)> {
+) -> Option<(DVec3, f32)> {
     get_celestial_target_full_info(
         destination_idx,
         destination_name,
@@ -251,7 +212,7 @@ pub fn pilot_freelook_system(
 
     // When auto-pilot is active during transit keep camera focused smoothly on target body
     if autopilot.active {
-        let mut target_pos = Vec3::ZERO;
+        let mut target_pos = DVec3::ZERO;
         let mut found = false;
 
         if let Some(waypoint) = autopilot.current_waypoint {
@@ -271,7 +232,7 @@ pub fn pilot_freelook_system(
         }
 
         if found {
-            let to_target = (target_pos - flight_state.world_pos).normalize_or_zero();
+            let to_target = (target_pos - flight_state.world_pos).normalize_or_zero().as_vec3();
             if to_target != Vec3::ZERO {
                 let destination_rot = rotation_looking_to(to_target);
                 let current_forward = ship_transform.forward().as_vec3();
@@ -383,12 +344,12 @@ pub fn pilot_freelook_system(
 }
 
 pub fn find_target_or_nearest_body(
-    ship_pos: Vec3,
+    ship_pos: DVec3,
     autopilot: &AutoPilotState,
     sun_query: &Query<&Sun>,
     planet_query: &Query<&Planet>,
     moon_query: &Query<&Moon>,
-) -> Option<(Vec3, f32, &'static str)> {
+) -> Option<(DVec3, f32, &'static str)> {
     if let Some(dest_idx) = autopilot.destination_index
         && autopilot.destination_name != "Sun"
         && dest_idx != 0
@@ -404,7 +365,7 @@ pub fn find_target_or_nearest_body(
     }
 
     let mut closest_body = None;
-    let mut min_dist = f32::MAX;
+    let mut min_dist = f64::MAX;
 
     for planet in planet_query {
         let dist = ship_pos.distance(planet.world_pos);
@@ -552,7 +513,7 @@ pub fn ship_flight_system(
                 &planet_query,
                 &moon_query,
             ) {
-                (target_pos - flight_state.world_pos).normalize_or_zero()
+                (target_pos - flight_state.world_pos).normalize_or_zero().as_vec3()
             } else {
                 forward
             };
@@ -571,7 +532,7 @@ pub fn ship_flight_system(
                 &planet_query,
                 &moon_query,
             ) {
-                (flight_state.world_pos - planet_pos).normalize_or_zero()
+                (flight_state.world_pos - planet_pos).normalize_or_zero().as_vec3()
             } else {
                 -forward
             };
@@ -590,30 +551,61 @@ pub fn ship_flight_system(
         }
 
         let current_vel = flight_state.velocity;
-        flight_state.world_pos += current_vel * dt;
+        flight_state.world_pos += (current_vel * dt).as_dvec3();
     }
 
     ship_transform.translation = Vec3::ZERO;
 }
 
-/// Computes a perpendicular bypass waypoint to avoid a celestial body obstacle.
-fn compute_bypass_waypoint(
-    body_pos: Vec3,
-    closest_pt: Vec3,
-    min_clearance: f32,
-    line_dir: Vec3,
-) -> Vec3 {
-    let offset = closest_pt - body_pos;
-    let perp = if offset.length() > 10.0 {
-        offset.normalize()
-    } else {
-        let mut side = line_dir.cross(Vec3::Y);
-        if side.length_squared() < 0.001 {
-            side = line_dir.cross(Vec3::Z);
-        }
-        side.normalize()
+/// A point beside the first world in the way between the ship and its destination.
+fn find_detour(
+    start: DVec3,
+    destination: DVec3,
+    destination_name: &str,
+    sun_query: &Query<&Sun>,
+    planet_query: &Query<&Planet>,
+    moon_query: &Query<&Moon>,
+) -> Option<DVec3> {
+    let to_target = destination - start;
+    let distance = to_target.length();
+    if distance <= 100.0 {
+        return None;
+    }
+    let line = to_target / distance;
+
+    // Which planet's family each world belongs to.
+    let family = moon_query
+        .iter()
+        .find(|m| m.name == destination_name)
+        .map(|m| m.parent_index)
+        .or_else(|| planet_query.iter().find(|p| p.name == destination_name).map(|p| p.index));
+    let sun_radius = sun_query.iter().next().map_or(696_340.0, |s| s.radius as f64);
+    // Stay outside the zone where a visit would begin. Neighbours of the destination
+    // get no extra room, because the destination may itself be close to them.
+    let room = |radius: f32, extra: f64, index: usize| {
+        let own = radius as f64 * (ENTER_RADII + 1.3);
+        if Some(index) == family { own } else { own.max(extra) }
     };
-    body_pos + perp * (min_clearance * 1.5)
+    let worlds = std::iter::once(("Sun", DVec3::ZERO, (sun_radius * 2.8).max(250_000.0)))
+        .chain(planet_query.iter().map(|p| (p.name, p.world_pos, room(p.radius, 25_000.0, p.index))))
+        .chain(moon_query.iter().map(|m| (m.name, m.world_pos, room(m.radius, 10_000.0, m.parent_index))));
+
+    worlds
+        .filter(|(name, ..)| *name != destination_name)
+        .filter_map(|(_, centre, room)| {
+            let along = (centre - start).dot(line);
+            if along <= 100.0 || along >= distance - 1000.0 {
+                return None;
+            }
+            let offset = start + line * along - centre;
+            if offset.length() >= room {
+                return None;
+            }
+            let side = if offset.length() > 10.0 { offset.normalize() } else { line.any_orthonormal_vector() };
+            Some((start.distance(centre), centre + side * (room * 1.5)))
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, waypoint)| waypoint)
 }
 
 pub fn trigger_autopilot_destination(
@@ -625,82 +617,16 @@ pub fn trigger_autopilot_destination(
     planet_query: &Query<&Planet>,
     moon_query: &Query<&Moon>,
 ) {
-    let mut target_pos = Vec3::ZERO;
-    if let Some((pos, _)) =
-        get_celestial_target_info(dest_key, dest_name, sun_query, planet_query, moon_query)
-    {
-        target_pos = pos;
-    }
-
-    let start_pos = flight_state.world_pos;
-    let to_dest = target_pos - start_pos;
-    let dist = to_dest.length();
-    let mut waypoint = None;
-
-    if dist > 100.0 {
-        let line_dir = to_dest / dist;
-        let mut closest_obstacle_dist = f32::MAX;
-        let mut chosen_waypoint = None;
-
-        let sun_radius = sun_query
-            .iter()
-            .next()
-            .map(|s| s.radius)
-            .unwrap_or(696340.0);
-
-        if dest_name != "Sun" && dest_key != 0 {
-            let to_sun = -start_pos;
-            let proj = to_sun.dot(line_dir);
-            let min_clearance = (sun_radius * 2.8).max(250_000.0);
-            if proj > 100.0 && proj < dist - 1000.0 {
-                let closest_pt = start_pos + line_dir * proj;
-                let clearance = closest_pt.length();
-                if clearance < min_clearance {
-                    let wp =
-                        compute_bypass_waypoint(Vec3::ZERO, closest_pt, min_clearance, line_dir);
-                    let d = start_pos.length();
-                    if d < closest_obstacle_dist {
-                        closest_obstacle_dist = d;
-                        chosen_waypoint = Some(wp);
-                    }
-                }
-            }
-        }
-
-        for planet in planet_query {
-            if planet.name != dest_name {
-                let to_planet = planet.world_pos - start_pos;
-                let proj = to_planet.dot(line_dir);
-                let min_clearance = (planet.radius * 2.8).max(25_000.0);
-                if proj > 100.0 && proj < dist - 1000.0 {
-                    let closest_pt = start_pos + line_dir * proj;
-                    let clearance = (closest_pt - planet.world_pos).length();
-                    if clearance < min_clearance {
-                        let wp = compute_bypass_waypoint(
-                            planet.world_pos,
-                            closest_pt,
-                            min_clearance,
-                            line_dir,
-                        );
-                        let d = start_pos.distance(planet.world_pos);
-                        if d < closest_obstacle_dist {
-                            closest_obstacle_dist = d;
-                            chosen_waypoint = Some(wp);
-                        }
-                    }
-                }
-            }
-        }
-
-        waypoint = chosen_waypoint;
-    }
+    let target = get_celestial_target_info(dest_key, dest_name, sun_query, planet_query, moon_query)
+        .map_or(DVec3::ZERO, |(pos, _)| pos);
 
     autopilot.active = true;
     autopilot.aligned = false;
     autopilot.destination_index = Some(dest_key);
     autopilot.destination_name = dest_name;
     autopilot.prev_destination_pos = None;
-    autopilot.current_waypoint = waypoint;
+    autopilot.current_waypoint =
+        find_detour(flight_state.world_pos, target, dest_name, sun_query, planet_query, moon_query);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -879,134 +805,14 @@ pub fn autopilot_pathfinding_system(
     };
     let dest_name = autopilot.destination_name;
 
-    let mut final_target_pos = Vec3::ZERO;
-    let mut found = false;
-
-    if let Some((pos, _)) = get_celestial_target_info(
-        destination_idx,
-        dest_name,
-        &sun_query,
-        &planet_query,
-        &moon_query,
-    ) {
-        final_target_pos = pos;
-        found = true;
-    }
-
-    if !found {
+    let Some((final_target_pos, _)) =
+        get_celestial_target_info(destination_idx, dest_name, &sun_query, &planet_query, &moon_query)
+    else {
         return;
-    }
-
-    let start_pos = flight_state.world_pos;
-    let to_target = final_target_pos - start_pos;
-    let total_dist = to_target.length();
-
-    if total_dist <= 100.0 {
-        return;
-    }
-
-    let line_dir = to_target / total_dist;
-    let mut closest_obstacle_dist = f32::MAX;
-    let mut chosen_waypoint = None;
-
-    let parent_planet_idx = {
-        let mut p_idx = None;
-        for moon in &moon_query {
-            if moon.name == dest_name {
-                p_idx = Some(moon.parent_index);
-                break;
-            }
-        }
-        p_idx
     };
-
-    let sun_radius = sun_query
-        .iter()
-        .next()
-        .map(|s| s.radius)
-        .unwrap_or(696340.0);
-
-    // 1. Check Sun
-    if dest_name != "Sun" && destination_idx != 0 {
-        let to_sun = -start_pos;
-        let proj = to_sun.dot(line_dir);
-        let min_clearance = (sun_radius * 2.8).max(250_000.0);
-
-        if proj > 100.0 && proj < total_dist - 1000.0 {
-            let closest_pt = start_pos + line_dir * proj;
-            let clearance = closest_pt.length();
-            if clearance < min_clearance {
-                let wp = compute_bypass_waypoint(Vec3::ZERO, closest_pt, min_clearance, line_dir);
-                let d = start_pos.length();
-                if d < closest_obstacle_dist {
-                    closest_obstacle_dist = d;
-                    chosen_waypoint = Some(wp);
-                }
-            }
-        }
-    }
-
-    // 2. Check Planets
-    for planet in &planet_query {
-        if destination_idx != planet.index
-            && dest_name != planet.name
-            && Some(planet.index) != parent_planet_idx
-        {
-            let to_planet = planet.world_pos - start_pos;
-            let proj = to_planet.dot(line_dir);
-            let min_clearance = (planet.radius * 2.8).max(25_000.0);
-
-            if proj > 100.0 && proj < total_dist - 1000.0 {
-                let closest_pt = start_pos + line_dir * proj;
-                let clearance = (closest_pt - planet.world_pos).length();
-                if clearance < min_clearance {
-                    let wp = compute_bypass_waypoint(
-                        planet.world_pos,
-                        closest_pt,
-                        min_clearance,
-                        line_dir,
-                    );
-                    let d = start_pos.distance(planet.world_pos);
-                    if d < closest_obstacle_dist {
-                        closest_obstacle_dist = d;
-                        chosen_waypoint = Some(wp);
-                    }
-                }
-            }
-        }
-    }
-
-    // 3. Check Moons
-    for moon in &moon_query {
-        if dest_name != moon.name {
-            if destination_idx == moon.parent_index
-                && start_pos.distance(final_target_pos) < 100_000.0
-            {
-                continue;
-            }
-            let to_moon = moon.world_pos - start_pos;
-            let proj = to_moon.dot(line_dir);
-            let min_clearance = (moon.radius * 2.8).max(10_000.0);
-
-            if proj > 100.0 && proj < total_dist - 1000.0 {
-                let closest_pt = start_pos + line_dir * proj;
-                let clearance = (closest_pt - moon.world_pos).length();
-                if clearance < min_clearance {
-                    let wp = compute_bypass_waypoint(
-                        moon.world_pos,
-                        closest_pt,
-                        min_clearance,
-                        line_dir,
-                    );
-                    let d = start_pos.distance(moon.world_pos);
-                    if d < closest_obstacle_dist {
-                        closest_obstacle_dist = d;
-                        chosen_waypoint = Some(wp);
-                    }
-                }
-            }
-        }
-    }
+    let start_pos = flight_state.world_pos;
+    let chosen_waypoint =
+        find_detour(start_pos, final_target_pos, dest_name, &sun_query, &planet_query, &moon_query);
 
     if let Some(new_wp) = chosen_waypoint {
         let old_wp = autopilot.current_waypoint;
@@ -1048,7 +854,7 @@ pub fn autopilot_flight_system(
         return;
     }
 
-    let mut destination_pos = Vec3::ZERO;
+    let mut destination_pos = DVec3::ZERO;
     let mut destination_radius = 6371.0;
     let mut found = false;
 
@@ -1082,7 +888,7 @@ pub fn autopilot_flight_system(
     let destination_vel = if let Some(prev) = autopilot.prev_destination_pos {
         let delta = destination_pos - prev;
         if dt > 0.00001 && delta.length() < 500_000.0 {
-            delta / dt
+            (delta / dt as f64).as_vec3()
         } else {
             Vec3::ZERO
         }
@@ -1103,8 +909,8 @@ pub fn autopilot_flight_system(
     };
 
     let to_target = effective_target_pos - flight_state.world_pos;
-    let real_distance_to_dest = (destination_pos - flight_state.world_pos).length();
-    let target_dir = to_target.normalize_or_zero();
+    let real_distance_to_dest = (destination_pos - flight_state.world_pos).length() as f32;
+    let target_dir = to_target.normalize_or_zero().as_vec3();
 
     let (target_rel_speed, is_sun_arrived) = if is_sun {
         let rel_dist_to_arrival = (real_distance_to_dest - arrival_dist).max(0.0);
@@ -1145,7 +951,7 @@ pub fn autopilot_flight_system(
         }
         let step_vel = target_dir * target_rel_speed;
         flight_state.velocity = step_vel;
-        flight_state.world_pos += step_vel * dt;
+        flight_state.world_pos += (step_vel * dt).as_dvec3();
         return;
     };
 
@@ -1174,7 +980,7 @@ pub fn autopilot_flight_system(
 
         let current_rel_pos = flight_state.world_pos - destination_pos;
         let current_rel_vel = flight_state.velocity - destination_vel;
-        let new_rel_pos = current_rel_pos + current_rel_vel * dt;
+        let new_rel_pos = current_rel_pos + (current_rel_vel * dt).as_dvec3();
         flight_state.world_pos = destination_pos + new_rel_pos;
         ship_transform.translation = Vec3::ZERO;
         return;
@@ -1219,7 +1025,7 @@ pub fn autopilot_flight_system(
 
     let current_rel_pos = flight_state.world_pos - destination_pos;
     let current_rel_vel = flight_state.velocity - destination_vel;
-    let new_rel_pos = current_rel_pos + current_rel_vel * dt;
+    let new_rel_pos = current_rel_pos + (current_rel_vel * dt).as_dvec3();
     flight_state.world_pos = destination_pos + new_rel_pos;
     ship_transform.translation = Vec3::ZERO;
 }
@@ -1243,15 +1049,11 @@ pub fn celestial_collision_system(
     let segment_vec = new_pos - old_pos;
     let segment_len_sq = segment_vec.length_squared();
 
-    let mut check_collision = |body_pos: Vec3,
+    let mut check_collision = |body_pos: DVec3,
                                body_radius: f32,
                                is_sun: bool|
      -> bool {
-        let check_radius = if is_sun {
-            body_radius * 1.5
-        } else {
-            body_radius + 3.0
-        };
+        let check_radius = if is_sun { body_radius * 1.5 } else { body_radius + 3.0 } as f64;
 
         let t = if segment_len_sq > 0.0001 {
             ((body_pos - old_pos).dot(segment_vec) / segment_len_sq).clamp(0.0, 1.0)
@@ -1263,18 +1065,19 @@ pub fn celestial_collision_system(
 
         if dist < check_radius {
             let mut push_dir = (closest_pt - body_pos).normalize_or_zero();
-            if push_dir == Vec3::ZERO {
+            if push_dir == DVec3::ZERO {
                 push_dir = (old_pos - body_pos).normalize_or_zero();
             }
-            if push_dir == Vec3::ZERO {
-                push_dir = Vec3::Y;
+            if push_dir == DVec3::ZERO {
+                push_dir = DVec3::Y;
             }
 
             let collision_radius = check_radius;
             flight_state.world_pos = body_pos + push_dir * (collision_radius + 1.0);
-            let radial_vel = flight_state.velocity.dot(push_dir);
+            let push = push_dir.as_vec3();
+            let radial_vel = flight_state.velocity.dot(push);
             if radial_vel < 0.0 {
-                flight_state.velocity -= push_dir * radial_vel;
+                flight_state.velocity -= push * radial_vel;
             }
             if autopilot.active {
                 autopilot.reset_all();
@@ -1287,7 +1090,7 @@ pub fn celestial_collision_system(
     };
 
     for sun in &sun_query {
-        if check_collision(Vec3::ZERO, sun.radius, true) {
+        if check_collision(DVec3::ZERO, sun.radius, true) {
             return;
         }
     }
@@ -1315,6 +1118,10 @@ pub const AXIAL_ROTATION_SCALE: f32 = 0.2625;
 pub const PLANET_ORBIT_TIME_SCALE: f32 = 0.000008;
 pub const MOON_ORBIT_TIME_SCALE: f32 = 0.0001;
 
+fn on_orbit(radius: f32, angle: f64) -> DVec3 {
+    DVec3::new(angle.cos(), 0.0, angle.sin()) * radius as f64
+}
+
 pub fn orbit_planets_system(
     time: Res<Time>,
     mut query: Query<(&mut Planet, &mut Transform, Has<Visited>)>,
@@ -1326,12 +1133,8 @@ pub fn orbit_planets_system(
             // Rounding errors would otherwise add up over thousands of frames.
             transform.rotation = transform.rotation.normalize();
         }
-        planet.orbit_angle += planet.orbit_speed * PLANET_ORBIT_TIME_SCALE * dt;
-        planet.world_pos = Vec3::new(
-            planet.orbit_radius * planet.orbit_angle.cos(),
-            0.0,
-            planet.orbit_radius * planet.orbit_angle.sin(),
-        );
+        planet.orbit_angle += (planet.orbit_speed * PLANET_ORBIT_TIME_SCALE * dt) as f64;
+        planet.world_pos = on_orbit(planet.orbit_radius, planet.orbit_angle);
     }
 }
 
@@ -1347,9 +1150,9 @@ pub fn orbit_moons_system(
             // Rounding errors would otherwise add up over thousands of frames.
             transform.rotation = transform.rotation.normalize();
         }
-        moon.orbit_angle += moon.orbit_speed * MOON_ORBIT_TIME_SCALE * dt;
+        moon.orbit_angle += (moon.orbit_speed * MOON_ORBIT_TIME_SCALE * dt) as f64;
 
-        let mut parent_pos = Vec3::ZERO;
+        let mut parent_pos = DVec3::ZERO;
         for planet in &planet_query {
             if planet.index == moon.parent_index {
                 parent_pos = planet.world_pos;
@@ -1357,12 +1160,7 @@ pub fn orbit_moons_system(
             }
         }
 
-        moon.world_pos = parent_pos
-            + Vec3::new(
-                moon.orbit_radius * moon.orbit_angle.cos(),
-                0.0,
-                moon.orbit_radius * moon.orbit_angle.sin(),
-            );
+        moon.world_pos = parent_pos + on_orbit(moon.orbit_radius, moon.orbit_angle);
     }
 }
 
@@ -1405,7 +1203,7 @@ pub fn animate_flying_dragons_system(
     let dist_to_aphora = flight_state.world_pos.distance(aphora_pos);
 
     // CPU Optimization: If spaceship is far away from Aphora, hide dragons and skip transform math
-    if dist_to_aphora > DRAGON_RENDER_DISTANCE {
+    if dist_to_aphora as f32 > DRAGON_RENDER_DISTANCE {
         for (_, _, mut vis) in &mut query {
             if *vis != Visibility::Hidden {
                 *vis = Visibility::Hidden;
@@ -1510,7 +1308,7 @@ mod tests {
         app.init_resource::<Time>();
 
         let flight_state = FlightState {
-            world_pos: Vec3::new(-100_000.0, 0.0, 0.0),
+            world_pos: DVec3::new(-100_000.0, 0.0, 0.0),
             ..Default::default()
         };
         app.insert_resource(flight_state);
@@ -1531,7 +1329,7 @@ mod tests {
             orbit_speed: 0.0,
             rotation_speed: 0.0,
             orbit_angle: 0.0,
-            world_pos: Vec3::new(100_000.0, 0.0, 0.0),
+            world_pos: DVec3::new(100_000.0, 0.0, 0.0),
         });
 
         app.world_mut().spawn(Planet {
@@ -1542,7 +1340,7 @@ mod tests {
             orbit_speed: 0.0,
             rotation_speed: 0.0,
             orbit_angle: 0.0,
-            world_pos: Vec3::ZERO,
+            world_pos: DVec3::ZERO,
         });
 
         let mut schedule = Schedule::default();
@@ -1603,9 +1401,9 @@ mod tests {
         app.init_resource::<ButtonInput<KeyCode>>();
 
         let earth_radius = 6371.0;
-        let earth_pos = Vec3::new(149_597_870.7, 0.0, 0.0);
+        let earth_pos = DVec3::new(149_597_870.7, 0.0, 0.0);
         let stop_surface_dist = earth_radius * ENTER_RADII as f32;
-        let start_pos = earth_pos + Vec3::new(earth_radius + stop_surface_dist + 300.0, 0.0, 0.0);
+        let start_pos = earth_pos + DVec3::new((earth_radius + stop_surface_dist + 300.0) as f64, 0.0, 0.0);
 
         let flight_state = FlightState {
             world_pos: start_pos,
@@ -1685,9 +1483,9 @@ mod tests {
             app.init_resource::<Time>();
             app.init_resource::<ButtonInput<KeyCode>>();
 
-            let body_pos = Vec3::new(orbit_r, 0.0, 0.0);
+            let body_pos = DVec3::new(orbit_r, 0.0, 0.0);
             let stop_surface_dist = radius * ENTER_RADII as f32;
-            let start_pos = body_pos + Vec3::new(radius + stop_surface_dist + 300.0, 0.0, 0.0);
+            let start_pos = body_pos + DVec3::new((radius + stop_surface_dist + 300.0) as f64, 0.0, 0.0);
 
             let flight_state = FlightState {
                 world_pos: start_pos,
@@ -1708,7 +1506,7 @@ mod tests {
                     index: idx,
                     name,
                     radius,
-                    orbit_radius: orbit_r,
+                    orbit_radius: orbit_r as f32,
                     orbit_speed: 0.1,
                     rotation_speed: 0.01,
                     orbit_angle: 0.0,
@@ -1759,12 +1557,12 @@ mod tests {
         app.init_resource::<Time>();
         app.init_resource::<ButtonInput<KeyCode>>();
 
-        let obstacle_pos = Vec3::new(1000.0, 0.0, 0.0);
+        let obstacle_pos = DVec3::new(1000.0, 0.0, 0.0);
         let obstacle_radius = 500.0;
 
         let flight_state = FlightState {
-            previous_pos: obstacle_pos + Vec3::new(505.0, 0.0, 0.0),
-            world_pos: obstacle_pos + Vec3::new(501.0, 0.0, 0.0),
+            previous_pos: obstacle_pos + DVec3::new((505.0) as f64, 0.0, 0.0),
+            world_pos: obstacle_pos + DVec3::new((501.0) as f64, 0.0, 0.0),
             ..Default::default()
         };
         app.insert_resource(flight_state);
@@ -1811,10 +1609,10 @@ mod tests {
 
         let mars_radius = 3389.5;
         let mars_orbit_r = 227_939_200.0;
-        let mars_pos = Vec3::new(mars_orbit_r, 0.0, 0.0);
+        let mars_pos = DVec3::new(mars_orbit_r, 0.0, 0.0);
 
         // Start 50 million km away from Mars with initial high velocity (simulating FTL warp)
-        let start_pos = mars_pos + Vec3::new(50_000_000.0, 0.0, 0.0);
+        let start_pos = mars_pos + DVec3::new((50_000_000.0) as f64, 0.0, 0.0);
 
         let flight_state = FlightState {
             world_pos: start_pos,
@@ -1837,7 +1635,7 @@ mod tests {
                 index: 4,
                 name: "Mars",
                 radius: mars_radius,
-                orbit_radius: mars_orbit_r,
+                orbit_radius: mars_orbit_r as f32,
                 orbit_speed: 0.1,
                 rotation_speed: 0.01,
                 orbit_angle: 0.0,
@@ -1862,7 +1660,7 @@ mod tests {
         );
 
         let mut autopilot_stopped = false;
-        let mut min_distance_recorded = f32::MAX;
+        let mut min_distance_recorded = f64::MAX;
 
         for _frame in 0..5000 {
             app.world_mut()
@@ -1888,7 +1686,7 @@ mod tests {
             "Autopilot to Mars must stop near the planet"
         );
         assert!(
-            min_distance_recorded >= mars_radius - 1.0,
+            min_distance_recorded >= (mars_radius - 1.0) as f64,
             "Autopilot MUST NOT overshoot inside Mars surface (min dist={min_distance_recorded}, radius={mars_radius})"
         );
     }
@@ -1964,7 +1762,7 @@ mod tests {
             orbit_speed: 0.1,
             rotation_speed: 0.01,
             orbit_angle: 0.0,
-            world_pos: Vec3::ZERO,
+            world_pos: DVec3::ZERO,
         });
 
         let menu_entity = app
@@ -2036,7 +1834,7 @@ mod tests {
             orbit_speed: 0.001,
             rotation_speed: 0.01,
             orbit_angle: 0.0,
-            world_pos: Vec3::ZERO,
+            world_pos: DVec3::ZERO,
         });
 
         let menu_entity = app
@@ -2112,7 +1910,7 @@ mod tests {
             orbit_speed: 0.05,
             orbit_angle: 0.0,
             rotation_speed: 0.01,
-            world_pos: Vec3::ZERO,
+            world_pos: DVec3::ZERO,
         });
 
         app.world_mut()
@@ -2185,7 +1983,7 @@ mod tests {
             orbit_speed: 0.0,
             rotation_speed: 0.0,
             orbit_angle: 0.0,
-            world_pos: Vec3::new(1000.0, 0.0, 0.0),
+            world_pos: DVec3::new(1000.0, 0.0, 0.0),
         });
         // Spawn Saturn with planet index 6
         app.world_mut().spawn(Planet {
@@ -2196,7 +1994,7 @@ mod tests {
             orbit_speed: 0.0,
             rotation_speed: 0.0,
             orbit_angle: 0.0,
-            world_pos: Vec3::new(5000.0, 0.0, 0.0),
+            world_pos: DVec3::new(5000.0, 0.0, 0.0),
         });
 
         fn test_system(
@@ -2216,7 +2014,7 @@ mod tests {
             assert_eq!(name, "Saturn", "Target name should be Saturn, not Ceres");
             assert_eq!(
                 pos,
-                Vec3::new(5000.0, 0.0, 0.0),
+                DVec3::new(5000.0, 0.0, 0.0),
                 "Target pos should match Saturn pos"
             );
             assert_eq!(radius, 58232.0);
@@ -2340,7 +2138,7 @@ mod tests {
             orbit_speed: 0.0,
             rotation_speed: 0.0,
             orbit_angle: 0.0,
-            world_pos: Vec3::new(0.0, 0.0, -100_000.0), // Target is along -Z
+            world_pos: DVec3::new(0.0, 0.0, -100_000.0), // Target is along -Z
         });
 
         let mut schedule = Schedule::default();
@@ -2395,9 +2193,9 @@ mod tests {
         let mut app = App::new();
         app.init_resource::<Time>();
 
-        let start_pos = Vec3::new(0.0, 0.0, 100_000.0);
-        let obstacle_pos = Vec3::new(0.0, 0.0, 50_000.0); // Directly in front of ship
-        let target_pos = Vec3::new(0.0, 0.0, -500_000.0); // Directly behind obstacle
+        let start_pos = DVec3::new(0.0, 0.0, 100_000.0);
+        let obstacle_pos = DVec3::new(0.0, 0.0, 50_000.0); // Directly in front of ship
+        let target_pos = DVec3::new(0.0, 0.0, -500_000.0); // Directly behind obstacle
 
         let flight_state = FlightState {
             world_pos: start_pos,
@@ -2529,7 +2327,7 @@ mod tests {
 
         let sun_radius = 696_340.0;
         let safe_boundary = sun_radius * 2.5;
-        let start_pos = Vec3::new(safe_boundary + 300.0, 0.0, 0.0);
+        let start_pos = DVec3::new(safe_boundary + 300.0, 0.0, 0.0);
 
         let flight_state = FlightState {
             world_pos: start_pos,
@@ -2545,7 +2343,7 @@ mod tests {
         };
         app.insert_resource(autopilot);
 
-        app.world_mut().spawn(Sun { radius: sun_radius });
+        app.world_mut().spawn(Sun { radius: sun_radius as f32 });
         app.world_mut().spawn((Ship, Transform::default()));
 
         let mut schedule = Schedule::default();
@@ -2588,9 +2386,9 @@ mod tests {
         app.init_resource::<ButtonInput<KeyCode>>();
 
         let earth_radius = 6371.0;
-        let earth_pos = Vec3::new(149_597_870.7, 0.0, 0.0);
+        let earth_pos = DVec3::new(149_597_870.7, 0.0, 0.0);
         // Start 3,000,000 km away (the start of the former deceleration zone)
-        let start_pos = earth_pos + Vec3::new(3_000_000.0, 0.0, 0.0);
+        let start_pos = earth_pos + DVec3::new((3_000_000.0) as f64, 0.0, 0.0);
 
         let flight_state = FlightState {
             world_pos: start_pos,
@@ -2634,7 +2432,7 @@ mod tests {
         ).chain());
 
         let mut frames_to_stop = 0;
-        let mut min_distance = f32::MAX;
+        let mut min_distance = f64::MAX;
 
         for frame in 0..2000 {
             app.world_mut()
@@ -2665,7 +2463,7 @@ mod tests {
             "Approach and deceleration from 3M km MUST take ~1/3 of the previous ~47s time (elapsed={elapsed_seconds:.2}s <= 18.0s)"
         );
         assert!(
-            min_distance >= earth_radius - 1.0,
+            min_distance >= (earth_radius - 1.0) as f64,
             "Ship must not overshoot inside planet surface (min_dist={min_distance}, radius={earth_radius})"
         );
     }
@@ -2799,12 +2597,12 @@ mod tests {
         app.init_resource::<Assets<Image>>();
         app.init_resource::<AutoPilotState>();
 
-        let earth_pos = Vec3::new(100_000.0, 0.0, 0.0);
+        let earth_pos = DVec3::new(100_000.0, 0.0, 0.0);
         let earth_radius = 6371.0;
         let entry_alt = earth_radius * ENTER_RADII as f32;
 
         // Position ship in space outside entry altitude, facing away
-        let ship_start = earth_pos + Vec3::new(entry_alt + 200.0 + earth_radius, 0.0, 0.0);
+        let ship_start = earth_pos + DVec3::new((entry_alt + 200.0 + earth_radius) as f64, 0.0, 0.0);
         let flight_state = FlightState {
             world_pos: ship_start,
             ..Default::default()
@@ -2906,5 +2704,93 @@ mod tests {
         assert!(!fs.land_active, "land_active should be false");
         assert!(!fs.orbit_active, "orbit_active should be false");
     }
-}
 
+    /// Flies the autopilot from Earth to `name` through the real chain of systems.
+    /// `angle` places the destination on its orbit; returns the world that was reached.
+    fn autopilot_trip(name: &'static str, planet_angle: f64, moon_angle: f64, fps: f64) -> Option<&'static str> {
+        use crate::components::{AU, AUTOPILOT_DESTINATIONS};
+        // index, name, radius, orbit (km)
+        let planets = [
+            (3, "Earth", 6371.0, 1.0 * AU), (4, "Mars", 3389.5, 1.523_68 * AU), (10, "Ceres", 473.0, 2.767 * AU),
+            (5, "Jupiter", 69911.0, 5.2038 * AU), (6, "Saturn", 58232.0, 9.5826 * AU), (8, "Neptune", 24622.0, 30.07 * AU),
+            (9, "Pluto", 1188.3, 39.482 * AU), (11, "Haumea", 1050.0, 43.218 * AU), (12, "Makemake", 715.0, 45.563 * AU),
+            (13, "Eris", 1163.0, 67.781 * AU), (99, "Aphora", 52000.0, 48.5 * AU),
+        ];
+        let moons = [
+            (3, "Moon", 1737.4, 384_400.0, 0.2), (5, "Io", 1821.6, 421_700.0, 0.65), (5, "Europa", 1560.8, 670_900.0, 0.32),
+            (9, "Charon", 606.0, 19_591.0, 0.2),
+        ];
+        let mut app = App::new();
+        app.init_resource::<Time>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<AutoPilotState>()
+            .init_resource::<FlightState>();
+        app.world_mut().spawn(Sun { radius: 696_340.0 });
+        app.world_mut().spawn((Ship, Transform::default()));
+        for (index, name, radius, orbit_radius) in planets {
+            let orbit_angle = if name == "Earth" { 0.4 } else { planet_angle };
+            app.world_mut().spawn((
+                Planet { name, index, radius, orbit_radius, orbit_speed: 0.0006, orbit_angle: orbit_angle as _, rotation_speed: 0.0, world_pos: default() },
+                Transform::default(),
+            ));
+        }
+        for (parent_index, name, radius, orbit_radius, orbit_speed) in moons {
+            app.world_mut().spawn((
+                Moon { name, parent_index, radius, orbit_radius, orbit_speed, orbit_angle: moon_angle as _, rotation_speed: 0.0, world_pos: default() },
+                Transform::default(),
+            ));
+        }
+        app.add_systems(Update, (
+            orbit_planets_system, orbit_moons_system, autopilot_pathfinding_system, autopilot_flight_system,
+            ship_flight_system, celestial_collision_system, crate::surface::enter_system,
+        ).chain().run_if(not(resource_exists::<Surface>)));
+        app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_secs_f64(1.0 / fps));
+        app.world_mut().resource_mut::<FlightState>().world_pos.x = 9.0e8;
+        app.update();
+        let earth = app.world_mut().query::<&Planet>().iter(app.world()).find(|p| p.name == "Earth").unwrap().world_pos;
+        let mut f = app.world_mut().resource_mut::<FlightState>();
+        f.world_pos = earth;
+        f.world_pos.y += 40_000.0;
+        let dest = AUTOPILOT_DESTINATIONS.iter().find(|d| d.name == name).unwrap();
+        let mut a = app.world_mut().resource_mut::<AutoPilotState>();
+        a.active = true;
+        a.destination_index = Some(dest.key_num);
+        a.destination_name = name;
+        for _ in 0..(180.0 * fps) as usize {
+            app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_secs_f64(1.0 / fps));
+            app.update();
+            if let Some(s) = app.world().get_resource::<Surface>() {
+                return Some(s.body.name);
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn autopilot_reaches_every_world_wherever_it_is() {
+        let names = ["Mars", "Ceres", "Io", "Europa", "Pluto", "Charon", "Haumea", "Makemake", "Eris", "Aphora"];
+        let trips: Vec<_> = names
+            .iter()
+            .flat_map(|name| [60.0, 120.0].into_iter().flat_map(move |fps| (0..12).map(move |i| (*name, fps, i))))
+            .collect();
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let failed = std::sync::Mutex::new(Vec::new());
+        let workers = std::thread::available_parallelism().map_or(4, |n| n.get().saturating_sub(2).max(1));
+        std::thread::scope(|scope| {
+            for _ in 0..workers {
+                scope.spawn(|| {
+                    while let Some(&(name, fps, i)) = trips.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+                        let a = i as f64 * std::f64::consts::TAU / 12.0 + 0.1;
+                        // Moons in front of, beside and behind their planet.
+                        let got = autopilot_trip(name, a, a * 5.0 + 0.3 * i as f64, fps);
+                        if got != Some(name) {
+                            failed.lock().unwrap().push(format!("{name} at {fps} fps, position {i}: {got:?}"));
+                        }
+                    }
+                });
+            }
+        });
+        let failed = failed.into_inner().unwrap();
+        assert!(failed.is_empty(), "{} of {} trips failed:\n{}", failed.len(), trips.len(), failed.join("\n"));
+    }
+}

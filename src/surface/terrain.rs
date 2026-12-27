@@ -105,6 +105,8 @@ struct PatchData {
     uvs: Vec<[f32; 2]>,
     cover: Vec<[f32; 2]>,
     detail: Vec<[f32; 4]>,
+    /// Straight up from the planet centre, in the tangent slot.
+    ups: Vec<[f32; 4]>,
 }
 
 fn build_patch(field: &HeightField, key: Key) -> PatchData {
@@ -137,6 +139,7 @@ fn build_patch(field: &HeightField, key: Key) -> PatchData {
         uvs: Vec::with_capacity(total),
         cover: Vec::with_capacity(total),
         detail: Vec::with_capacity(total),
+        ups: Vec::with_capacity(total),
     };
     let mut push = |i: usize, j: usize, drop: f64| {
         let k = (j + 1) * w + i + 1;
@@ -151,6 +154,7 @@ fn build_patch(field: &HeightField, key: Key) -> PatchData {
         // Texture coordinates in metres.
         let t = ((base + (p - centre)) * 1000.0).as_vec3();
         out.detail.push([t.x, t.y, t.z, 1.0]);
+        out.ups.push(up.as_vec3().extend(1.0).to_array());
     };
     for j in 0..n {
         for i in 0..n {
@@ -219,7 +223,7 @@ pub struct Terrain {
     material: Handle<TerrainMaterial>,
     patches: HashMap<Key, Patch>,
     tasks: HashMap<Key, Task<PatchData>>,
-    indices: Vec<u32>,
+    indices: Vec<u16>,
     max_depth: u8,
     frame: u32,
     shown: Vec<Key>,
@@ -236,7 +240,7 @@ impl Terrain {
             material,
             patches: HashMap::new(),
             tasks: HashMap::new(),
-            indices: patch_indices(),
+            indices: patch_indices().into_iter().map(|i| i as u16).collect(),
             frame: 0,
             shown: Vec::new(),
         }
@@ -335,7 +339,8 @@ pub fn update_terrain(
         mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, data.uvs);
         mesh.insert_attribute(Mesh::ATTRIBUTE_UV_1, data.cover);
         mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, data.detail);
-        mesh.insert_indices(Indices::U32(terrain.indices.clone()));
+        mesh.insert_attribute(Mesh::ATTRIBUTE_TANGENT, data.ups);
+        mesh.insert_indices(Indices::U16(terrain.indices.clone()));
         let mut e = commands.spawn((
             Mesh3d(meshes.add(mesh)),
             MeshMaterial3d(terrain.material.clone()),
@@ -373,7 +378,7 @@ pub fn update_terrain(
             && let Some(p) = terrain.patches.get(key)
             && let Ok(mut v) = visibility.get_mut(p.entity)
         {
-            *v = Visibility::Hidden;
+            v.set_if_neq(Visibility::Hidden);
         }
     }
     for key in &now {

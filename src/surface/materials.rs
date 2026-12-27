@@ -21,8 +21,6 @@ pub type TerrainMaterial = ExtendedMaterial<StandardMaterial, TerrainExt>;
 
 #[derive(ShaderType, Clone, Copy, Debug, Default, Reflect)]
 pub struct TerrainParams {
-    /// Planet centre in render units, radius in render units.
-    pub centre: Vec4,
     /// Render frame to planet frame.
     pub to_planet: Mat3,
     /// Direction to the sun; w = planet radius in km.
@@ -33,7 +31,7 @@ pub struct TerrainParams {
     pub look: Vec4,
     /// Colour of sunlit cloud on the giant planets.
     pub cloud_tint: Vec4,
-    /// Cloud altitude (km), cloud-shadow strength, night-light strength, time in seconds.
+    /// Cloud altitude (km), cloud-shadow strength, night-light strength, render units per km.
     pub misc: Vec4,
 }
 
@@ -245,7 +243,7 @@ pub fn array_image(layers: Vec<Pixels>, srgb: bool) -> Image {
         RenderAssetUsages::RENDER_WORLD,
     );
     img.texture_descriptor.mip_level_count = mips;
-    img.data = Some(layers.into_iter().flat_map(|l| l.data).collect());
+    img.data = Some(layers.into_iter().map(|l| l.data).collect::<Vec<_>>().concat());
     img.sampler = sampler(ImageAddressMode::Repeat);
     img.texture_view_descriptor = Some(TextureViewDescriptor {
         dimension: Some(TextureViewDimension::D2Array),

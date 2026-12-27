@@ -1,4 +1,5 @@
 use bevy::ecs::message::MessageWriter;
+use bevy::math::DVec3;
 use bevy::prelude::*;
 use bevy::transform::TransformSystems;
 
@@ -101,6 +102,13 @@ fn exit_on_esc(
     }
 }
 
+/// Laying out text is slow, so only do it when the words change.
+fn show(text: &mut Mut<Text>, new: String) {
+    if text.0 != new {
+        text.0 = new;
+    }
+}
+
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn update_hud_system(
     autopilot: Res<AutoPilotState>,
@@ -122,23 +130,23 @@ pub fn update_hud_system(
     for (mut vis, children) in &mut banner_query {
         if surface.is_some() {
             // The surface HUD has its own hints.
-            *vis = Visibility::Hidden;
+            vis.set_if_neq(Visibility::Hidden);
         } else if autopilot.active {
-            *vis = Visibility::Inherited;
+            vis.set_if_neq(Visibility::Inherited);
 
             let mut child_idx = 0;
             for child in children.iter() {
                 if let Ok(mut text) = banner_text_query.get_mut(child) {
                     if child_idx == 0 {
-                        **text = format!("Flying to {}", autopilot.destination_name);
+                        show(&mut text, format!("Flying to {}", autopilot.destination_name));
                     } else if child_idx == 1 {
-                        **text = "Press [SPACE] to stop".to_string();
+                        show(&mut text, "Press [SPACE] to stop".to_string());
                     }
                     child_idx += 1;
                 }
             }
         } else {
-            *vis = Visibility::Hidden;
+            vis.set_if_neq(Visibility::Hidden);
         }
     }
 
@@ -162,11 +170,12 @@ pub fn update_hud_system(
 
     for mut text in &mut text_query {
         if let Some(ref s) = surface {
-            **text = if autopilot.active {
+            let new = if autopilot.active {
                 format!("Leaving {} for {}", s.body.name, autopilot.destination_name)
             } else {
                 format!("{}     [M] Choose another world", s.body.name)
             };
+            show(&mut text, new);
         } else if autopilot.active {
             if let Some(destination_idx) = autopilot.destination_index {
                 let mut dist_str = String::from("CALCULATING...");
@@ -183,7 +192,7 @@ pub fn update_hud_system(
                 }
 
                 let dist_km =
-                    dest_world_pos.map(|dest_pos| flight_state.world_pos.distance(dest_pos));
+                    dest_world_pos.map(|dest_pos| flight_state.world_pos.distance(dest_pos) as f32);
                 if let Some(dist) = dist_km {
                     dist_str = format_dual_space_distance(dist);
                 }
@@ -220,10 +229,10 @@ pub fn update_hud_system(
                 };
 
                 let detour = if autopilot.current_waypoint.is_some() { "     Taking a detour around an obstacle" } else { "" };
-                **text = format!("{dist_str} to go     Speed: {speed_str}     Arriving in {eta_str}{detour}");
+                show(&mut text, format!("{dist_str} to go     Speed: {speed_str}     Arriving in {eta_str}{detour}"));
             }
         } else {
-            **text = format!("Speed: {speed_str}     {thrust_str}");
+            show(&mut text, format!("Speed: {speed_str}     {thrust_str}"));
         }
     }
 }
@@ -279,7 +288,7 @@ pub fn update_celestial_labels_system(
                 let Ok((_sun, transform)) = sun_query.single() else {
                     continue;
                 };
-                (Vec3::ZERO, transform.translation)
+                (DVec3::ZERO, transform.translation)
             }
             CelestialDestinationType::Planet(idx) => {
                 let mut found = None;
@@ -309,11 +318,11 @@ pub fn update_celestial_labels_system(
             }
         };
 
-        let real_dist = flight_state.world_pos.distance(body_world_pos);
+        let real_dist = flight_state.world_pos.distance(body_world_pos) as f32;
 
         // Skip bodies hidden behind the world we are visiting.
         if let Some(s) = &surface {
-            let to = (body_world_pos - flight_state.world_pos).as_dvec3().normalize_or_zero();
+            let to = (body_world_pos - flight_state.world_pos).normalize_or_zero();
             let closest = -s.pos.dot(to);
             if closest > 0.0 && (s.pos + to * closest).length() < s.radius * 1.02 {
                 continue;
@@ -340,7 +349,7 @@ pub fn update_celestial_labels_system(
 
                 for child in children.iter() {
                     if let Ok(mut text) = text_query.get_mut(child) {
-                        **text = text_content.clone();
+                        show(&mut text, text_content.clone());
                     }
                 }
 
@@ -496,11 +505,14 @@ pub fn update_celestial_labels_system(
     // 4. Update Node position and Visibility for all labels
     for (entity, _label, mut node, mut vis, _children) in &mut label_query {
         if let Some(&label_pos) = resolved_positions.get(&entity) {
-            node.left = Val::Px(label_pos.x);
-            node.top = Val::Px(label_pos.y);
-            *vis = Visibility::Inherited;
+            let (left, top) = (Val::Px(label_pos.x), Val::Px(label_pos.y));
+            if node.left != left || node.top != top {
+                node.left = left;
+                node.top = top;
+            }
+            vis.set_if_neq(Visibility::Inherited);
         } else {
-            *vis = Visibility::Hidden;
+            vis.set_if_neq(Visibility::Hidden);
         }
     }
 }

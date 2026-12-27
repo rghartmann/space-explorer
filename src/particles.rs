@@ -465,6 +465,9 @@ fn animate_plumes(
     let facing = camera.single().map_or(Quat::IDENTITY, |c| c.rotation);
     let t = time.elapsed_secs();
     for (p, mut at) in &mut plumes {
+        if *power < 0.02 && at.scale == Vec3::ZERO {
+            continue;
+        }
         let flicker = 1.0 + 0.1 * (t * 47.0 + p.along * 9.0).sin() + 0.07 * (t * 83.0 + p.origin.x * 40.0).sin();
         let length = if p.core { 0.45 } else { 1.0 } * *power * flicker;
         let width = if p.core { 0.13 } else { 0.27 } * (0.5 + 0.5 * power.min(1.0));

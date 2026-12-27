@@ -5,7 +5,7 @@
 //! AUTOPLAY="start; goto Moon 0.9 10 20; ready; shot orbit; key L; landed; shot ground" \
 //!     cargo run --features autoplay
 //! ```
-//! `goto NAME ALTITUDE_IN_RADII [LAT LON]` jumps next to a world. Screenshots go to
+//! `measure SECONDS` prints frame times. `goto NAME ALTITUDE_IN_RADII [LAT LON]` jumps next to a world. Screenshots go to
 //! `$AUTOPLAY_OUT` (default `target/autoplay`), at `$AUTOPLAY_SIZE` (default `1920x1080`).
 
 use std::collections::VecDeque;
@@ -34,7 +34,7 @@ impl Plugin for AutoplayPlugin {
         let script = std::env::var("AUTOPLAY").unwrap_or_else(|_| "start; wait 3; shot flight".into());
         let steps = script.split(';').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
         app.insert_resource(bevy::winit::WinitSettings::continuous());
-        app.insert_resource(Script { steps, since: 0.0, begun: false, frames: 0 })
+        app.insert_resource(Script { steps, since: 0.0, begun: false, frames: 0, times: Vec::new() })
             .add_systems(First, play)
             .add_systems(Startup, draw_offscreen)
             .add_systems(PostUpdate, menu_offscreen.before(bevy::camera::CameraUpdateSystems));
@@ -75,6 +75,7 @@ struct Script {
     since: f32,
     begun: bool,
     frames: u32,
+    times: Vec<f32>,
 }
 
 fn key_code(name: &str) -> KeyCode {
@@ -86,8 +87,16 @@ fn key_code(name: &str) -> KeyCode {
         "L" => KeyCode::KeyL,
         "O" => KeyCode::KeyO,
         "M" => KeyCode::KeyM,
+        "0" => KeyCode::Digit0,
+        "1" => KeyCode::Digit1,
+        "2" => KeyCode::Digit2,
+        "3" => KeyCode::Digit3,
         "4" => KeyCode::Digit4,
         "5" => KeyCode::Digit5,
+        "6" => KeyCode::Digit6,
+        "7" => KeyCode::Digit7,
+        "8" => KeyCode::Digit8,
+        "9" => KeyCode::Digit9,
         "Esc" => KeyCode::Escape,
         "X" => KeyCode::KeyX,
         "Up" => KeyCode::ArrowUp,
@@ -148,6 +157,23 @@ fn play(world: &mut World) {
         }
         "visiting" => world.get_resource::<Surface>().is_some_and(|s| s.body.name == words[1]) || waited > 90.0,
         "wait" => waited as f64 >= number(1).unwrap_or(1.0),
+        "measure" => {
+            // Median and near-worst frame times; averages are thrown off by single hitches.
+            let dt = world.resource::<Time<Real>>().delta_secs() * 1000.0;
+            let mut s = world.resource_mut::<Script>();
+            if first {
+                s.times.clear();
+            } else {
+                s.times.push(dt);
+            }
+            let done = waited as f64 >= number(1).unwrap_or(2.0) && s.times.len() > 10;
+            if done {
+                s.times.sort_by(f32::total_cmp);
+                let at = |q: f32| s.times[((s.times.len() - 1) as f32 * q) as usize];
+                eprintln!("AUTOPLAY frame times: median {:.1} ms, 95% {:.1} ms, worst {:.1} ms", at(0.5), at(0.95), at(1.0));
+            }
+            done
+        }
         "shot" => {
             if first {
                 let dir = std::env::var("AUTOPLAY_OUT").unwrap_or_else(|_| "target/autoplay".into());
@@ -327,7 +353,7 @@ fn jump(world: &mut World, name: &str, radii: f64, at: Option<(f64, f64)>) {
     found_entities.extend(world.query::<(Entity, &Moon)>().iter(world).map(|(e, m)| (e, m.name)));
     found_entities.retain(|(_, n)| *n == name);
     // Default: over the sunlit side, a little off to one side.
-    let sun = -centre.normalize().as_dvec3();
+    let sun = -centre.normalize();
     let up = match at {
         Some((lat, lon)) => {
             // Turn the world until the place is in mid-morning light.
@@ -347,7 +373,7 @@ fn jump(world: &mut World, name: &str, radii: f64, at: Option<(f64, f64)>) {
     let pos = up * radius as f64 * (1.0 + radii);
     crate::surface::abandon(world);
     let mut f = world.resource_mut::<FlightState>();
-    f.world_pos = centre + pos.as_vec3();
+    f.world_pos = centre + pos;
     f.velocity = Vec3::ZERO;
     let mut ships = world.query_filtered::<&mut Transform, With<crate::components::Ship>>();
     if let Ok(mut t) = ships.single_mut(world) {

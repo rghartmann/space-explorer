@@ -11,6 +11,7 @@ mod rendering;
 mod resources;
 mod scene;
 mod surface;
+mod textures;
 
 use bevy::prelude::*;
 use bevy::window::WindowMode;
@@ -69,6 +70,7 @@ fn main() {
             ParticlePlugin,
             SurfacePlugin,
             display::DisplayPlugin,
+            textures::TexturePlugin,
         ));
     #[cfg(feature = "autoplay")]
     app.add_plugins(autoplay::AutoplayPlugin);

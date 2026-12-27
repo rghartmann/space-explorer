@@ -1,3 +1,4 @@
+use bevy::math::DVec3;
 use bevy::prelude::*;
 
 pub const AU: f32 = 149_597_870.7; // 1 Astronomical Unit in kilometers
@@ -34,9 +35,9 @@ pub struct Planet {
     pub radius: f32,
     pub orbit_radius: f32,
     pub orbit_speed: f32,
-    pub orbit_angle: f32,
+    pub orbit_angle: f64,
     pub rotation_speed: f32,
-    pub world_pos: Vec3,
+    pub world_pos: DVec3,
 }
 
 #[derive(Component)]
@@ -46,9 +47,9 @@ pub struct Moon {
     pub radius: f32,
     pub orbit_radius: f32,
     pub orbit_speed: f32,
-    pub orbit_angle: f32,
+    pub orbit_angle: f64,
     pub rotation_speed: f32,
-    pub world_pos: Vec3,
+    pub world_pos: DVec3,
 }
 
 #[derive(Component)]
@@ -224,12 +225,12 @@ pub struct Asteroid {
     pub radius: f32,
     pub rotation_axis: Vec3,
     pub rotation_speed: f32,
-    pub world_pos: Vec3,
+    pub world_pos: DVec3,
 }
 
 #[derive(Component)]
 pub struct SpaceDust {
-    pub world_pos: Vec3,
+    pub world_pos: DVec3,
     pub size_scale: f32,
 }
 

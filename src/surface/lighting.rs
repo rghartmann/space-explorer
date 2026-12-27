@@ -152,7 +152,7 @@ pub fn reflect_surroundings(
     state.wait = 0.4;
 
     let mut up = Vec3::Y;
-    let mut sun = -flight.world_pos.normalize_or(Vec3::Z);
+    let mut sun = -flight.world_pos.as_vec3().normalize_or(Vec3::Z);
     let mut ground = Vec3::ZERO;
     let mut sky = Vec3::ZERO;
     let mut horizon = -2.0;

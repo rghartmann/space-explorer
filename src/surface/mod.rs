@@ -33,7 +33,7 @@ use crate::resources::{AppState, AutoPilotState, FlightState};
 use bodies::{Body, Ground};
 use flight::Phase;
 use height::HeightField;
-use load::{GroundTextures, Maps};
+use load::Maps;
 use materials::*;
 use terrain::{Terrain, TerrainPatch};
 
@@ -122,7 +122,8 @@ impl Surface {
 /// Textures shared by every world.
 #[derive(Resource)]
 struct Library {
-    task: Option<Task<(GroundTextures, Image)>>,
+    /// Ground colours, ground normals, noise.
+    task: Option<Task<(bool, [Image; 3])>>,
     color: Handle<Image>,
     normal: Handle<Image>,
     noise: Handle<Image>,
@@ -173,7 +174,12 @@ impl Plugin for SurfacePlugin {
 }
 
 fn load_library(mut commands: Commands, mut images: ResMut<Assets<Image>>, mut meshes: ResMut<Assets<Mesh>>) {
-    let task = AsyncComputeTaskPool::get().spawn(async { (load::load_ground(), noise_volume()) });
+    let task = AsyncComputeTaskPool::get().spawn(async {
+        // Packing 100 MB of pixels here keeps the main thread free.
+        let ground = load::load_ground();
+        let images = [array_image(ground.color, true), array_image(ground.normal, false), noise_volume()];
+        (ground.complete, images)
+    });
     let black = images.add(map_image(Pixels::solid([0, 0, 0, 255]), true));
     commands.insert_resource(Library {
         task: Some(task),
@@ -190,12 +196,12 @@ fn finish_library(mut library: ResMut<Library>, mut images: ResMut<Assets<Image>
     if !task.is_finished() {
         return;
     }
-    let Some((ground, noise)) = block_on(poll_once(task)) else { return };
-    if !ground.complete {
+    let Some((complete, [color, normal, noise])) = block_on(poll_once(task)) else { return };
+    if !complete {
         warn!("some ground textures are missing from assets/ground; using plain ones");
     }
-    library.color = images.add(array_image(ground.color, true));
-    library.normal = images.add(array_image(ground.normal, false));
+    library.color = images.add(color);
+    library.normal = images.add(normal);
     library.noise = images.add(noise);
     library.task = None;
 }
@@ -213,14 +219,16 @@ pub fn enter_system(
         .map(|(e, p, t)| (e, p.name, p.radius, p.world_pos, t.rotation))
         .chain(moons.iter().map(|(e, m, t)| (e, m.name, m.radius, m.world_pos, t.rotation)));
     let near = worlds
-        .map(|w| (flight.world_pos.distance(w.3) / w.2 - 1.0, w))
-        .filter(|(d, _)| (*d as f64) < ENTER_RADII)
+        // On the way elsewhere, passing a world is not a visit.
+        .filter(|w| !autopilot.active || w.1 == autopilot.destination_name)
+        .map(|w| (flight.world_pos.distance(w.3) / w.2 as f64 - 1.0, w))
+        .filter(|(d, _)| *d < ENTER_RADII)
         .min_by(|a, b| a.0.total_cmp(&b.0));
     let Some((_, (entity, name, radius, centre, rotation))) = near else { return };
     let Some(body) = bodies::find(name) else { return };
 
     info!("approaching {name}");
-    let mut pos = (flight.world_pos - centre).as_dvec3();
+    let mut pos = flight.world_pos - centre;
     if pos.length() < radius as f64 * 1.02 {
         pos = pos.try_normalize().unwrap_or(DVec3::Y) * radius as f64 * 1.02;
     }
@@ -242,7 +250,7 @@ pub fn enter_system(
         pos,
         vel: flight.velocity.as_dvec3(),
         rotation: rotation.as_dquat().normalize(),
-        to_sun: -centre.normalize_or(Vec3::NEG_X),
+        to_sun: -centre.normalize_or(DVec3::NEG_X).as_vec3(),
         phase: if guided { Phase::Arriving } else { Phase::Free },
         field: None,
         clearance: pos.length() - radius as f64,
@@ -299,7 +307,7 @@ fn build_world(
                     body.clouds.map_or(0.0, |c| c.altitude),
                     if has_clouds && body.has_ocean { 0.55 } else { 0.0 },
                     if night.is_some() { 1.4 } else { 0.0 },
-                    0.0,
+                    UNITS_PER_KM as f32,
                 ),
                 ..default()
             },
@@ -384,9 +392,9 @@ pub fn leave_system(
         .get(surface.entity)
         .map(|p| p.world_pos)
         .or_else(|_| moons.get(surface.entity).map(|m| m.world_pos))
-        .unwrap_or(Vec3::ZERO);
-    // Other systems (labels, sunlight, collisions) read the coarse position.
-    flight.world_pos = centre + surface.pos.as_vec3();
+        .unwrap_or(DVec3::ZERO);
+    // Other systems (labels, sunlight, collisions) read this position.
+    flight.world_pos = centre + surface.pos;
     flight.previous_pos = flight.world_pos;
     flight.velocity = surface.vel.as_vec3();
 
@@ -425,8 +433,8 @@ fn place_world(
     camera: Query<&Transform, (With<PilotCamera>, Without<Ship>)>,
     mut globe: Query<&mut Transform, (With<Visited>, Without<Ship>, Without<PilotCamera>)>,
     mut patches: Query<
-        (&TerrainPatch, &mut Transform),
-        (Without<Visited>, Without<Ship>, Without<PilotCamera>),
+        (&TerrainPatch, &mut Transform, &Visibility),
+        (Without<Visited>, Without<Ship>, Without<PilotCamera>, Without<AtmosphereShell>),
     >,
     mut quad: Query<
         (&mut Transform, &MeshMaterial3d<AtmosphereMaterial>),
@@ -443,9 +451,12 @@ fn place_world(
         t.rotation = turned;
         t.scale = s.body.shape.as_vec3() * UNITS_PER_KM as f32;
     }
-    for (patch, mut t) in &mut patches {
-        t.translation = ((rot * patch.centre - s.pos) * UNITS_PER_KM).as_vec3();
-        t.rotation = turned;
+    // Hundreds of patches wait unseen in the cache; they are placed when they are shown.
+    for (patch, mut t, v) in &mut patches {
+        if *v != Visibility::Hidden {
+            let translation = ((rot * patch.centre - s.pos) * UNITS_PER_KM).as_vec3();
+            t.set_if_neq(Transform { translation, rotation: turned, ..*t });
+        }
     }
     for mut v in &mut shells {
         v.set_if_neq(Visibility::Hidden);
@@ -453,12 +464,14 @@ fn place_world(
 
     let now = time.elapsed_secs_wrapped();
     let to_planet = Mat3::from_quat(turned.inverse());
+    // Changing a material makes the engine prepare every patch again for the camera and each
+    // shadow map, so nothing in here may vary from frame to frame.
     if let Some(mut m) = world_material.as_ref().and_then(|w| terrains.get_mut(&w.0)) {
-        let p = &mut m.extension.params;
-        p.centre = centre.extend((s.radius * UNITS_PER_KM) as f32);
-        p.to_planet = to_planet;
-        p.sun = s.to_sun.extend(s.radius as f32);
-        p.misc.w = now;
+        let sun = s.to_sun.extend(s.radius as f32);
+        if m.extension.params.to_planet != to_planet || m.extension.params.sun != sun {
+            m.extension.params.to_planet = to_planet;
+            m.extension.params.sun = sun;
+        }
     }
     if let (Ok((mut t, m)), Ok(ship), Ok(cam)) = (quad.single_mut(), ship.single(), camera.single()) {
         // Sorts the air behind the ship's own transparent effects.
@@ -523,7 +536,7 @@ mod tests {
         // Half a minute of flight at 100 frames per second, as on the way to Mars.
         let mut app = App::new();
         app.init_resource::<Time>().init_resource::<AutoPilotState>().insert_resource(FlightState {
-            world_pos: Vec3::new(1.0e8, 6000.0, 0.0),
+            world_pos: DVec3::new(1.0e8, 6000.0, 0.0),
             ..default()
         });
         app.world_mut().spawn((
@@ -535,7 +548,7 @@ mod tests {
                 orbit_speed: 0.0,
                 orbit_angle: 0.0,
                 rotation_speed: 0.002,
-                world_pos: Vec3::new(1.0e8, 0.0, 0.0),
+                world_pos: DVec3::new(1.0e8, 0.0, 0.0),
             },
             Transform::default(),
         ));
@@ -556,11 +569,11 @@ mod tests {
     #[test]
     fn a_visit_starts_near_a_world_and_ends_when_far_away() {
         let mut app = App::new();
-        let centre = Vec3::new(1.0e8, 0.0, 0.0);
+        let centre = DVec3::new(1.0e8, 0.0, 0.0);
         let radius = 1737.4;
         let globe = Handle::<Mesh>::default();
         app.init_resource::<AutoPilotState>().insert_resource(FlightState {
-            world_pos: centre + Vec3::Y * radius * 4.0,
+            world_pos: centre + DVec3::Y * radius as f64 * 4.0,
             ..default()
         });
         let moon = app
@@ -585,7 +598,7 @@ mod tests {
         app.update();
         assert!(!app.world().contains_resource::<Surface>(), "still in open space");
 
-        app.world_mut().resource_mut::<FlightState>().world_pos = centre + Vec3::Y * radius * 2.0;
+        app.world_mut().resource_mut::<FlightState>().world_pos = centre + DVec3::Y * radius as f64 * 2.0;
         app.update();
         assert!(app.world().contains_resource::<Surface>());
         // Pretend the detailed terrain replaced the simple globe.
@@ -596,5 +609,74 @@ mod tests {
         assert!(!app.world().contains_resource::<Surface>());
         assert!(app.world().entity(moon).contains::<Mesh3d>(), "distant globe is restored");
         assert!(!app.world().entity(moon).contains::<Visited>());
+    }
+
+    #[derive(Resource, Default)]
+    struct Changes {
+        patches: usize,
+        materials: usize,
+    }
+
+    #[test]
+    fn flying_does_not_rebuild_the_ground_material_or_move_hidden_patches() {
+        let mut app = App::new();
+        app.add_plugins((bevy::asset::AssetPlugin::default(), bevy::time::TimePlugin));
+        app.init_asset::<TerrainMaterial>().init_asset::<AtmosphereMaterial>().init_resource::<Changes>();
+        let material = app.world_mut().resource_mut::<Assets<TerrainMaterial>>().add(TerrainMaterial {
+            base: StandardMaterial::default(),
+            extension: TerrainExt {
+                params: TerrainParams::default(),
+                color_map: default(),
+                night_map: default(),
+                cloud_map: default(),
+                ground_color: default(),
+                ground_normal: default(),
+                noise: default(),
+            },
+        });
+        app.insert_resource(WorldMaterial(material));
+        let entity = app.world_mut().spawn((Visited { mesh: None }, Transform::default())).id();
+        app.insert_resource(Surface {
+            body: bodies::find("Mars").unwrap(),
+            entity,
+            radius: 3389.5,
+            pos: DVec3::Y * 3400.0,
+            vel: DVec3::ZERO,
+            rotation: DQuat::from_rotation_y(0.4),
+            to_sun: Vec3::X,
+            phase: Phase::Free,
+            field: None,
+            clearance: 10.0,
+            throttle: 0.0,
+            look: Vec2::ZERO,
+            heating: 0.0,
+            landed_at: None,
+            load: None,
+        });
+        for i in 0..20 {
+            let v = if i < 5 { Visibility::Inherited } else { Visibility::Hidden };
+            app.world_mut().spawn((TerrainPatch { centre: DVec3::Y * 3390.0 }, Transform::default(), v));
+        }
+        app.add_systems(PostUpdate, place_world);
+        app.add_systems(
+            Last,
+            |mut n: ResMut<Changes>,
+             moved: Query<(), (With<TerrainPatch>, Changed<Transform>)>,
+             mut events: MessageReader<AssetEvent<TerrainMaterial>>| {
+                n.patches = moved.iter().count();
+                n.materials = events.read().filter(|e| matches!(e, AssetEvent::Modified { .. })).count();
+            },
+        );
+        for _ in 0..4 {
+            app.update();
+        }
+        let n = app.world().resource::<Changes>();
+        assert_eq!((n.patches, n.materials), (0, 0), "standing still");
+        for _ in 0..4 {
+            app.world_mut().resource_mut::<Surface>().pos.x += 0.1;
+            app.update();
+            let n = app.world().resource::<Changes>();
+            assert_eq!((n.patches, n.materials), (5, 0), "in flight, only visible patches move");
+        }
     }
 }

@@ -411,4 +411,25 @@ mod tests {
             assert!(diff < 3.0, "{diff}");
         }
     }
+
+    /// How long the main thread is busy; run with `--ignored --nocapture`.
+    #[test]
+    #[ignore = "prints timings"]
+    fn timings() {
+        for name in ["Earth", "Moon", "Pluto", "Aphora"] {
+            let body = find(name).unwrap();
+            let radius = 2000.0;
+            let maps = crate::surface::load::load_maps(body);
+            let mut f = HeightField::new(body, radius, maps.height);
+            f.cover = maps.color.shrunk(2048);
+            let best = |run: &mut dyn FnMut()| {
+                (0..5).map(|_| { let t = std::time::Instant::now(); run(); t.elapsed().as_secs_f64() * 1000.0 }).fold(f64::MAX, f64::min)
+            };
+            let d = direction(10.0, 20.0);
+            let one = best(&mut || for i in 0..1000 { std::hint::black_box(f.surface(direction(10.0 + i as f64 * 1e-5, 20.0))); });
+            let flat = best(&mut || { std::hint::black_box(f.flattest_near(d, 1.5)); });
+            let sea = best(&mut || { std::hint::black_box(f.flattest_near(direction(0.0, -140.0), 1.5)); });
+            println!("{name}: one sample {one:.2} us, landing search {flat:.1} ms, over the Pacific {sea:.1} ms");
+        }
+    }
 }

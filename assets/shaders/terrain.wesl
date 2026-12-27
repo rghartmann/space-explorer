@@ -1,6 +1,6 @@
 import bevy_pbr::render::{
     pbr_fragment::pbr_input_from_standard_material,
-    mesh_view_bindings::view,
+    mesh_view_bindings::{globals, view},
 };
 
 @if(PREPASS_PIPELINE)
@@ -25,7 +25,6 @@ const LEAVES = array<vec3<f32>, 8>(
     vec3(0.1, 0.85, 0.82), vec3(0.55, 0.95, 0.35), vec3(1.0, 0.82, 0.2), vec3(1.0, 0.42, 0.18));
 
 struct TerrainParams {
-    centre: vec4<f32>,
     to_planet: mat3x3<f32>,
     sun: vec4<f32>,
     layers: vec4<u32>,
@@ -130,11 +129,11 @@ fn ground(s: Spot, w: vec3<f32>, metres_per_pixel: f32, layer: u32, mean: vec3<f
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
     var pbr = pbr_input_from_standard_material(in, is_front);
 
-    let units_per_km = params.centre.w / params.sun.w;
+    let units_per_km = params.misc.w;
     let radius_km = params.sun.w;
-    let time = params.misc.w;
-    let from_centre = in.world_position.xyz - params.centre.xyz;
-    let up = normalize(from_centre);
+    let time = globals.time;
+    // Straight up from the planet centre; terrain.rs stores it in place of a tangent.
+    let up = normalize(in.world_tangent.xyz);
     let dir = params.to_planet * up;
     let dist = length(in.world_position.xyz - view.world_position.xyz);
     // Footprint of one pixel, widened at grazing angles.

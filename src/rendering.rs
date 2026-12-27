@@ -1,4 +1,5 @@
 use bevy::light::NotShadowCaster;
+use bevy::math::DVec3;
 use bevy::prelude::*;
 use bevy::transform::TransformSystems;
 
@@ -137,12 +138,12 @@ fn backdrop_casts_no_shadows(
 }
 
 fn compute_logarithmic_transform(
-    world_pos: Vec3,
-    cam_pos: Vec3,
+    world_pos: DVec3,
+    cam_pos: DVec3,
     radius: f32,
     min_scale_factor: f32,
 ) -> (Vec3, Vec3, Visibility) {
-    let vec_to = world_pos - cam_pos;
+    let vec_to = (world_pos - cam_pos).as_vec3();
     let d_real = vec_to.length();
 
     if d_real < 0.1 {
@@ -201,21 +202,20 @@ pub fn logarithmic_distance_render_system(
         return;
     };
 
-    let cam_pos = flight_state.world_pos + ship_transform.rotation * cam_transform.translation;
+    let cam_pos = flight_state.world_pos + (ship_transform.rotation * cam_transform.translation).as_dvec3();
 
     let near_world = surface.is_some();
-    let place = |world_pos: Vec3, radius: f32, min_scale: f32| {
+    let place = |world_pos: DVec3, radius: f32, min_scale: f32| {
         let (pos, scale, vis) = compute_logarithmic_transform(world_pos, cam_pos, radius, min_scale);
-        let f = if near_world { backdrop_factor(world_pos.distance(cam_pos), pos.length()) } else { 1.0 };
+        let f = if near_world { backdrop_factor(world_pos.distance(cam_pos) as f32, pos.length()) } else { 1.0 };
         (pos * f, scale * f, vis)
     };
 
     // Render Sun
     for (sun, mut transform, mut vis) in &mut sun_query {
-        let (pos, scale, v) = place(Vec3::ZERO, sun.radius, 0.035);
-        transform.translation = pos;
-        transform.scale = scale;
-        *vis = v;
+        let (pos, scale, v) = place(DVec3::ZERO, sun.radius, 0.035);
+        transform.set_if_neq(Transform { translation: pos, scale, ..*transform });
+        vis.set_if_neq(v);
     }
 
     // Render Planets
@@ -226,9 +226,8 @@ pub fn logarithmic_distance_render_system(
         let (pos, scale, v) = place(planet.world_pos, planet.radius, 0.015);
         let shape = crate::surface::bodies::find(planet.name).map_or(Vec3::ONE, |b| b.shape.as_vec3());
         let scale = scale * shape;
-        transform.translation = pos;
-        transform.scale = scale;
-        *vis = v;
+        transform.set_if_neq(Transform { translation: pos, scale, ..*transform });
+        vis.set_if_neq(v);
     }
 
     // Render Moons
@@ -237,36 +236,34 @@ pub fn logarithmic_distance_render_system(
             continue;
         }
         let (pos, scale, v) = place(moon.world_pos, moon.radius, 0.012);
-        transform.translation = pos;
-        transform.scale = scale;
-        *vis = v;
+        transform.set_if_neq(Transform { translation: pos, scale, ..*transform });
+        vis.set_if_neq(v);
     }
 
     // Render Asteroids
     for (asteroid, mut transform, mut vis) in &mut asteroid_query {
         let d_real = asteroid.world_pos.distance(cam_pos);
         if !(1.2..=150_000.0).contains(&d_real) {
-            *vis = Visibility::Hidden;
+            vis.set_if_neq(Visibility::Hidden);
             continue;
         }
         let (pos, scale, v) = place(asteroid.world_pos, asteroid.radius.max(0.5), 0.008);
-        transform.translation = pos;
-        transform.scale = scale;
-        *vis = v;
+        transform.set_if_neq(Transform { translation: pos, scale, ..*transform });
+        vis.set_if_neq(v);
     }
 
     // Render Space Dust Clouds
     for (dust, mut transform, mut vis) in &mut dust_query {
         let d_real = dust.world_pos.distance(cam_pos);
         if !(1.2..=300_000.0).contains(&d_real) {
-            *vis = Visibility::Hidden;
+            vis.set_if_neq(Visibility::Hidden);
             continue;
         }
         let (pos, _, v) = place(dust.world_pos, 1.0, 0.001);
-        transform.translation = pos;
         let grow = if near_world { UNITS_PER_KM as f32 } else { 1.0 };
-        transform.scale = Vec3::splat(dust.size_scale * grow);
-        *vis = v;
+        let scale = Vec3::splat(dust.size_scale * grow);
+        transform.set_if_neq(Transform { translation: pos, scale, ..*transform });
+        vis.set_if_neq(v);
     }
 
     // Near a world the sky moves outwards so that it stays behind everything.
@@ -274,18 +271,18 @@ pub fn logarithmic_distance_render_system(
 
     // Render SkyboxSphere (Fixed 360-degree Space Spheremap around camera)
     for mut transform in &mut skybox_query {
-        transform.translation = Vec3::ZERO;
-        transform.scale = Vec3::new(-1.0, 1.0, 1.0) * sky;
+        let scale = Vec3::new(-1.0, 1.0, 1.0) * sky;
+        transform.set_if_neq(Transform { translation: Vec3::ZERO, scale, ..*transform });
     }
 
     // Render Starfield (Fixed 2D Billboard Point Skybox around camera)
     for (star, mut transform, mut vis) in &mut star_query {
-        *vis = Visibility::Inherited;
-        let d_vis = 800_000.0 * sky;
-
-        let star_render_pos = star.direction * d_vis;
-        transform.translation = star_render_pos;
-        transform.scale = Vec3::splat(star.size_scale * sky);
+        // There are thousands of these and they hardly ever change. Writing the same value
+        // again would still make the engine process every one of them each frame.
+        vis.set_if_neq(Visibility::Inherited);
+        let translation = star.direction * (800_000.0 * sky);
+        let scale = Vec3::splat(star.size_scale * sky);
+        transform.set_if_neq(Transform { translation, scale, ..*transform });
     }
 }
 
@@ -298,9 +295,9 @@ pub fn update_planet_area_lights_system(
         let parent_entity = child_of.parent();
         let (world_pos, planet_radius, parent_rot) =
             if let Ok((planet, p_trans)) = planet_query.get(parent_entity) {
-                (planet.world_pos, planet.radius, p_trans.rotation)
+                (planet.world_pos.as_vec3(), planet.radius, p_trans.rotation)
             } else if let Ok((moon, m_trans)) = moon_query.get(parent_entity) {
-                (moon.world_pos, moon.radius, m_trans.rotation)
+                (moon.world_pos.as_vec3(), moon.radius, m_trans.rotation)
             } else {
                 (
                     area_light.destination_world_pos,
@@ -334,9 +331,9 @@ pub fn update_directional_sunlight_system(
     let Ok(ship_transform) = ship_query.single() else {
         return;
     };
-    let cam_pos = flight_state.world_pos + ship_transform.rotation * Vec3::new(0.0, 1.2, 4.0);
+    let cam_pos = flight_state.world_pos + (ship_transform.rotation * Vec3::new(0.0, 1.2, 4.0)).as_dvec3();
 
-    let dir_from_sun = cam_pos.normalize_or_zero();
+    let dir_from_sun = cam_pos.normalize_or_zero().as_vec3();
     if dir_from_sun != Vec3::ZERO {
         for mut light_transform in &mut sun_light_query {
             *light_transform = Transform::IDENTITY.looking_at(dir_from_sun, Vec3::Y);
@@ -410,5 +407,43 @@ mod tests {
             intensity > 0.0,
             "Fill light intensity must be subtle and active for night side rendering"
         );
+    }
+
+    #[derive(Resource, Default)]
+    struct Changes(usize, usize);
+
+    fn count(
+        mut n: ResMut<Changes>,
+        moved: Query<(), Changed<Transform>>,
+        shown: Query<(), Changed<Visibility>>,
+    ) {
+        *n = Changes(moved.iter().count(), shown.iter().count());
+    }
+
+    #[test]
+    fn a_sky_that_stands_still_costs_nothing() {
+        let mut app = App::new();
+        app.init_resource::<FlightState>().init_resource::<Changes>();
+        let place = || (Transform::default(), Visibility::default());
+        app.world_mut().spawn((Ship, Transform::default()));
+        app.world_mut().spawn((PilotCamera, Transform::default()));
+        for i in 0..50 {
+            let direction = Vec3::new(1.0, i as f32, 2.0).normalize();
+            app.world_mut().spawn((Starfield { direction, size_scale: 1.0 }, place()));
+            let world_pos = direction.as_dvec3() * 50_000.0;
+            app.world_mut().spawn((SpaceDust { world_pos, size_scale: 1.0 }, place()));
+            app.world_mut().spawn((SpaceDust { world_pos: world_pos * 1e5, size_scale: 1.0 }, place()));
+        }
+        app.world_mut().spawn((SkyboxSphere, Transform::default()));
+        app.add_systems(Update, (logarithmic_distance_render_system, count).chain());
+        app.update();
+        assert!(app.world().resource::<Changes>().0 > 100, "everything is placed at first");
+        app.update();
+        let n = app.world().resource::<Changes>();
+        assert_eq!((n.0, n.1), (0, 0), "objects rewritten although nothing moved");
+        // It must still follow the ship.
+        app.world_mut().resource_mut::<FlightState>().world_pos.x += 1000.0;
+        app.update();
+        assert_eq!(app.world().resource::<Changes>().0, 50, "only the nearby dust moves");
     }
 }
