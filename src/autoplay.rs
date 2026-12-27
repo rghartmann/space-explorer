@@ -5,7 +5,7 @@
 //! AUTOPLAY="start; goto Moon 0.9 10 20; ready; shot orbit; key L; landed; shot ground" \
 //!     cargo run --features autoplay
 //! ```
-//! `measure SECONDS` prints frame times. `goto NAME ALTITUDE_IN_RADII [LAT LON]` jumps next to a world. Screenshots go to
+//! `hover KM` and `settle` skip the flight down. `measure SECONDS` prints frame times. `goto NAME ALTITUDE_IN_RADII [LAT LON]` jumps next to a world. Screenshots go to
 //! `$AUTOPLAY_OUT` (default `target/autoplay`), at `$AUTOPLAY_SIZE` (default `1920x1080`).
 
 use std::collections::VecDeque;
@@ -33,7 +33,13 @@ impl Plugin for AutoplayPlugin {
     fn build(&self, app: &mut App) {
         let script = std::env::var("AUTOPLAY").unwrap_or_else(|_| "start; wait 3; shot flight".into());
         let steps = script.split(';').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
-        app.insert_resource(bevy::winit::WinitSettings::continuous());
+        if real_window() {
+            // A scripted window is not given the focus, but should run as if it were.
+            let mut pace = app.world_mut().resource_mut::<bevy::winit::WinitSettings>();
+            pace.unfocused_mode = pace.focused_mode;
+        } else {
+            app.insert_resource(bevy::winit::WinitSettings::continuous());
+        }
         app.insert_resource(Script { steps, since: 0.0, begun: false, frames: 0, times: Vec::new() })
             .add_systems(First, play)
             .add_systems(Startup, draw_offscreen)
@@ -41,9 +47,15 @@ impl Plugin for AutoplayPlugin {
     }
 }
 
+/// With `AUTOPLAY_WINDOW` set, everything is as in the real game: full screen, paced by the
+/// display, and with automatic resolution.
+fn real_window() -> bool {
+    std::env::var_os("AUTOPLAY_WINDOW").is_some()
+}
+
 fn draw_offscreen(mut commands: Commands, mut images: ResMut<Assets<Image>>, mut quality: ResMut<Quality>) {
     // Clicking menu buttons needs the real window, so only `click` scripts keep it.
-    if std::env::var("AUTOPLAY").is_ok_and(|s| s.contains("click")) {
+    if real_window() || std::env::var("AUTOPLAY").is_ok_and(|s| s.contains("click")) {
         return;
     }
     let size = std::env::var("AUTOPLAY_SIZE")
@@ -170,7 +182,8 @@ fn play(world: &mut World) {
             if done {
                 s.times.sort_by(f32::total_cmp);
                 let at = |q: f32| s.times[((s.times.len() - 1) as f32 * q) as usize];
-                eprintln!("AUTOPLAY frame times: median {:.1} ms, 95% {:.1} ms, worst {:.1} ms", at(0.5), at(0.95), at(1.0));
+                let report = format!("median {:.1} ms, 95% {:.1} ms, worst {:.1} ms", at(0.5), at(0.95), at(1.0));
+                eprintln!("AUTOPLAY frame times: {report}, scale {:.2}", world.resource::<Quality>().scale());
             }
             done
         }
@@ -236,7 +249,33 @@ fn play(world: &mut World) {
             if first {
                 jump(world, words[1], number(2).unwrap_or(0.9), number(3).zip(number(4)));
             }
-            world.contains_resource::<Surface>()
+            // Further out there is no visit to wait for.
+            world.contains_resource::<Surface>() || number(2).is_some_and(|r| r > crate::surface::ENTER_RADII)
+        }
+        "hover" | "settle" => {
+            // `hover KM` waits above the ground with a level view; `settle` stands on it.
+            let landed = words[0] == "settle";
+            let ready = world.get_resource::<Surface>().is_some_and(|s| s.field.is_some());
+            if ready {
+                let mut s = world.resource_mut::<Surface>();
+                let field = s.field.clone().unwrap();
+                let mut dir = s.to_planet(s.up());
+                if landed {
+                    dir = field.flattest_near(dir, 1.5);
+                }
+                let gap = if landed { crate::surface::flight::GEAR_HEIGHT } else { number(1).unwrap_or(1.0) };
+                s.pos = s.planet_to_world(dir) * (s.radius + field.surface(dir).height + gap);
+                s.vel = DVec3::ZERO;
+                s.phase = if landed { Phase::Landed } else { Phase::Free };
+                s.landed_at = landed.then_some(crate::surface::flight::Place { site: None });
+                let up = s.up().as_vec3();
+                let ahead = s.to_sun.cross(up).normalize_or(up.any_orthonormal_vector());
+                let mut ships = world.query_filtered::<&mut Transform, With<crate::components::Ship>>();
+                if let Ok(mut t) = ships.single_mut(world) {
+                    t.look_to(ahead, up);
+                }
+            }
+            ready || waited > 60.0
         }
         "arrived" => phase == Some(Phase::Free) || waited > 90.0,
         "ready" => (frames > 5 && terrain_status(world).is_some_and(|(settled, _)| settled)) || waited > 40.0,
@@ -281,6 +320,16 @@ fn play(world: &mut World) {
                         l.shadow_maps_enabled = false;
                     }
                     world.insert_resource(crate::surface::KeepShadowsOff);
+                }
+                ("planetlights", _) => {
+                    for e in world.query_filtered::<Entity, With<crate::components::PlanetAreaLight>>().iter(world).collect::<Vec<_>>() {
+                        world.despawn(e);
+                    }
+                }
+                ("lamps", _) => {
+                    for e in world.query_filtered::<Entity, Or<(With<PointLight>, With<SpotLight>)>>().iter(world).collect::<Vec<_>>() {
+                        world.entity_mut(e).remove::<(PointLight, SpotLight)>();
+                    }
                 }
                 ("smaa", Some(c)) => {
                     world.entity_mut(c).remove::<bevy::anti_alias::smaa::Smaa>();

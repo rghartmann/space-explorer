@@ -439,7 +439,10 @@ mod tests {
 
     #[test]
     fn one_key_lands_from_orbit_and_another_returns() {
-        for (name, radius) in [("Moon", 1737.4), ("Mars", 3389.5), ("Earth", 6371.0), ("Ceres", 473.0), ("Haumea", 1050.0)] {
+        for (name, radius) in [
+            ("Moon", 1737.4), ("Mars", 3389.5), ("Earth", 6371.0), ("Ceres", 473.0), ("Haumea", 1050.0), ("Pluto", 1188.3),
+            ("Europa", 1560.8), ("Io", 1821.6), ("Charon", 606.0), ("Makemake", 715.0), ("Eris", 1163.0),
+        ] {
             let mut app = world(name, radius, radius * 0.9);
             press(&mut app, KeyCode::KeyL);
             let down = fly(&mut app, 150.0, |s| s.phase == Phase::Landed);

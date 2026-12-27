@@ -52,6 +52,15 @@ fn map_lod(texels: f32, km_per_pixel: f32, radius_km: f32) -> f32 {
     return max(log2(km_per_pixel * texels / (2.0 * PI * radius_km)), 0.0);
 }
 
+// Size of a pixel on the ground in metres, set once per fragment.
+var<private> pixel_m: f32;
+
+// Noise that repeats every `period` metres, averaged over the size of a pixel.
+fn noise_at(q: vec3<f32>, period: f32) -> vec3<f32> {
+    let lod = log2(max(pixel_m * 64.0 / period, 1.0));
+    return textureSampleLevel(noise_map, ground_sampler, q / period, lod).rgb;
+}
+
 struct Detail {
     color: vec3<f32>,
     bump: vec3<f32>,
@@ -72,7 +81,7 @@ fn triplanar(s: Spot, w: vec3<f32>, tile: f32, layer: u32) -> Detail {
     d.bump = vec3(0.0);
     d.light = vec2(0.0);
     // A gentle, slowly varying shift keeps the repeats from lining up in a grid.
-    let shift = textureSampleLevel(noise_map, ground_sampler, s.p / (tile * 150.0), 0.0).rgr - 0.5;
+    let shift = noise_at(s.p, tile * 150.0).rgr - 0.5;
     let p = s.p / tile + shift * 2.2;
     let dx = s.dx / tile;
     let dy = s.dy / tile;
@@ -110,7 +119,7 @@ fn gray_of(c: vec3<f32>) -> f32 {
 fn ground(s: Spot, w: vec3<f32>, metres_per_pixel: f32, layer: u32, mean: vec3<f32>) -> Detail {
     let level = clamp(log2(max(metres_per_pixel * 170.0 / 4.0, 1.0)) / 3.0, 0.0, 4.999);
     let a = floor(level);
-    let blend = smoothstep(0.35, 1.0, fract(level));
+    let blend = smoothstep(0.6, 1.0, fract(level));
     var d = triplanar(s, w, 4.0 * exp2(3.0 * a), layer);
     if a > 0.5 {
         d.color = mean * gray_of(d.color) / max(gray_of(mean), 0.02);
@@ -141,6 +150,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let facing = max(abs(dot(pbr.V, up)), 0.12);
     let km_per_pixel = dist * pixel / units_per_km;
     let m_per_pixel = km_per_pixel * 1000.0 / sqrt(facing);
+    pixel_m = m_per_pixel;
 
     let p = in.color.xyz;
     let spot = Spot(p, dpdx(p), dpdy(p));
@@ -149,8 +159,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 
     // Large-scale colour from the real map. A little noise in the lookup hides
     // the map's own pixels when close to the ground.
-    let wobble = (textureSampleLevel(noise_map, ground_sampler, p / 32768.0, 0.0).rg - 0.5)
-        + (textureSampleLevel(noise_map, ground_sampler, p / 4096.0, 0.0).rg - 0.5) * 0.4;
+    let wobble = (noise_at(p, 32768.0).rg - 0.5)
+        + (noise_at(p, 4096.0).rg - 0.5) * 0.4;
     let texels = f32(textureDimensions(color_map).x);
     let near = 1.0 - smoothstep(0.05, 3.0, km_per_pixel);
     let uv = map_uv(dir) + wobble * near * 1.6 / texels;
@@ -177,9 +187,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 
     if params.layers.w == 1u {
         // Cloud decks of the giant planets: brighter crests, darker hollows.
-        let puff = textureSampleLevel(noise_map, ground_sampler, p / 65536.0, 0.0).r
-            + 0.6 * textureSampleLevel(noise_map, ground_sampler, p / 16384.0, 0.0).r
-            + 0.4 * textureSampleLevel(noise_map, ground_sampler, p / 4096.0, 0.0).g;
+        let puff = noise_at(p, 65536.0).r
+            + 0.6 * noise_at(p, 16384.0).r
+            + 0.4 * noise_at(p, 4096.0).g;
         // Hollows are deep and dark, crests catch the light and glow through.
         let crest = smoothstep(-0.35, 0.75, in.uv.y / params.look.y);
         // Stronger colour than the hazy view from space, as seen from inside.
@@ -188,9 +198,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let depth_tint = mix(rich * 0.8, mix(rich, sunny, 0.5), crest);
         albedo = mix(macro_color, depth_tint * (0.62 + 0.42 * puff), near);
         let puffs = vec3(
-            textureSampleLevel(noise_map, ground_sampler, p / 21000.0, 0.0).r,
-            textureSampleLevel(noise_map, ground_sampler, p.yzx / 21000.0, 0.0).r,
-            textureSampleLevel(noise_map, ground_sampler, p.zxy / 21000.0, 0.0).r) - 0.5;
+            noise_at(p, 21000.0).r,
+            noise_at(p.yzx, 21000.0).r,
+            noise_at(p.zxy, 21000.0).r) - 0.5;
         bump = puffs * 1.3 * near;
         // Light seeps through cloud, so shadows are never black.
         let soak = smoothstep(-0.25, 0.7, dot(up, params.sun.xyz));
@@ -219,8 +229,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let cliff = smoothstep(0.16, 0.34, slope + break_up);
         var mean = textureSampleLevel(ground_color, ground_sampler, vec2(0.5), layer, 10.0).rgb;
         var usual = textureSampleLevel(ground_normal, ground_sampler, vec2(0.5), layer, 10.0).zw;
-        var d = ground(spot, w, m_per_pixel, layer, mean);
-        if cliff > 0.01 {
+        // From far away nothing of the photo textures is left, so do not read them.
+        let fade = 1.0 - smoothstep(40.0, 900.0, m_per_pixel);
+        var d = Detail(mean, vec3(0.0), usual);
+        if fade > 0.0 {
+            d = ground(spot, w, m_per_pixel, layer, mean);
+        }
+        if cliff > 0.01 && fade > 0.0 {
             let rm = textureSampleLevel(ground_color, ground_sampler, vec2(0.5), params.layers.y, 10.0).rgb;
             let r = ground(spot, w, m_per_pixel, params.layers.y, rm);
             d.color = mix(d.color, r.color, cliff);
@@ -230,7 +245,6 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             usual = mix(usual, textureSampleLevel(ground_normal, ground_sampler, vec2(0.5), params.layers.y, 10.0).zw, cliff);
         }
         // Keep the map's hue and let the photo texture supply the variation.
-        let fade = 1.0 - smoothstep(40.0, 900.0, m_per_pixel);
         // Only Earth's textures lend their own hues; elsewhere the map's colour rules.
         let gray = vec3(dot(d.color, vec3(0.2126, 0.7152, 0.0722)) / max(dot(mean, vec3(0.2126, 0.7152, 0.0722)), 0.02));
         d.color = mix(gray * mean, d.color, mix(0.12, 1.0, earthy));
@@ -266,11 +280,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 
         if fantasy {
             // Meadows full of flowers: single blooms up close, a wash of colour from afar.
-            let speck = textureSampleLevel(noise_map, ground_sampler, p / 1.3, 0.0).g
-                * textureSampleLevel(noise_map, ground_sampler, p.zxy / 0.83, 0.0).g * 2.0;
-            let clump = textureSampleLevel(noise_map, ground_sampler, p / 110.0, 0.0).r
-                + 0.5 * (textureSampleLevel(noise_map, ground_sampler, p / 23.0, 0.0).r - 0.5);
-            let which = textureSampleLevel(noise_map, ground_sampler, p / 1024.0, 0.0).g;
+            let speck = noise_at(p, 1.3).g
+                * noise_at(p.zxy, 0.83).g * 2.0;
+            let clump = noise_at(p, 110.0).r
+                + 0.5 * (noise_at(p, 23.0).r - 0.5);
+            let which = noise_at(p, 1024.0).g;
             let petal = mix(mix(vec3(1.0, 0.78, 0.12), vec3(1.0, 0.25, 0.55), smoothstep(0.42, 0.5, which)),
                 vec3(0.95, 0.95, 1.0), smoothstep(0.56, 0.62, which));
             let meadow = smoothstep(0.5, 0.66, clump) * (1.0 - cliff) * (1.0 - snowy) * (1.0 - beach);
@@ -281,14 +295,14 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             @if(VERTEX_UVS_B) {
                 let hue = clamp(in.uv_b.y, 0.0, 0.999) * 8.0;
                 let leaf = mix(LEAVES[u32(hue)], LEAVES[min(u32(hue) + 1u, 7u)], smoothstep(0.35, 0.65, fract(hue)));
-                let tufts = textureSampleLevel(noise_map, ground_sampler, p / 330.0, 0.0).r
-                    + 0.6 * (textureSampleLevel(noise_map, ground_sampler, p / 61.0, 0.0).g - 0.5) * (1.0 - smoothstep(4.0, 30.0, m_per_pixel));
-                let edge = textureSampleLevel(noise_map, ground_sampler, p / 2048.0, 0.0).r
-                    + 0.5 * textureSampleLevel(noise_map, ground_sampler, p / 8192.0, 0.0).g;
+                let tufts = noise_at(p, 330.0).r
+                    + 0.6 * (noise_at(p, 61.0).g - 0.5) * (1.0 - smoothstep(4.0, 30.0, m_per_pixel));
+                let edge = noise_at(p, 2048.0).r
+                    + 0.5 * noise_at(p, 8192.0).g;
                 let wood = smoothstep(0.5, 0.72, in.uv_b.x * 0.7 + tufts * 0.35 + edge * 0.3) * (1.0 - cliff) * (1.0 - snowy) * (1.0 - beach)
                     * smoothstep(55.0, 110.0, dist);
                 // Single crowns catch the light until they are too small to tell apart.
-                let crowns = textureSampleLevel(noise_map, ground_sampler, p / 95.0, 0.0).g;
+                let crowns = noise_at(p, 95.0).g;
                 let shade = mix(0.55 + 0.9 * crowns, 1.0, smoothstep(2.0, 9.0, m_per_pixel)) * (0.75 + 0.5 * tufts);
                 albedo = mix(albedo, mix(leaf * leaf, vec3(gray_of(leaf * leaf)), 0.25) * 0.36 * shade, wood * 0.88);
                 bump = mix(bump, (vec3(crowns, tufts, crowns) - 0.5) * 1.1, wood * (1.0 - smoothstep(2.0, 20.0, m_per_pixel)));
@@ -314,10 +328,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
                 let calm = 1.0 - smoothstep(0.3, 30.0, m_per_pixel);
                 let t = time;
                 var ripple = vec3(0.0);
-                for (var i = 0; i < 3; i++) {
+                for (var i = 0; i < 3 && calm > 0.0; i++) {
                     let s = 9.0 * pow(4.1, f32(i));
                     let o = vec3(t * 0.9, t * 0.6, -t * 0.7) * f32(i * 2 + 1);
-                    ripple += textureSampleLevel(noise_map, ground_sampler, (p + o) / (s * 8.0), 0.0).rgr - 0.5;
+                    ripple += noise_at(p + o, s * 8.0).rgr - 0.5;
                 }
                 bump = mix(bump, ripple * 0.28 * calm, water);
                 rough = mix(rough, mix(0.32, 0.11, calm), water);
@@ -325,9 +339,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             }
             // City lights after dark.
             let dark = smoothstep(0.08, -0.12, dot(up, params.sun.xyz));
-            let texels_n = f32(textureDimensions(night_map).x);
-            let lights = textureSampleLevel(night_map, map_sampler, map_uv(dir), map_lod(texels_n, km_per_pixel, radius_km)).rgb;
-            emissive += max(lights - 0.03, vec3(0.0)) * vec3(1.0, 0.78, 0.5) * dark * params.misc.z * smoothstep(0.1, 1.5, km_per_pixel);
+            if dark > 0.0 {
+                let texels_n = f32(textureDimensions(night_map).x);
+                let lights = textureSampleLevel(night_map, map_sampler, map_uv(dir), map_lod(texels_n, km_per_pixel, radius_km)).rgb;
+                emissive += max(lights - 0.03, vec3(0.0)) * vec3(1.0, 0.78, 0.5) * dark * params.misc.z * smoothstep(0.1, 1.5, km_per_pixel);
+            }
         }
     }
 

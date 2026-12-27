@@ -289,9 +289,7 @@ fn build_world(
     let field = Arc::new(field);
     surface.field = Some(field.clone());
 
-    // Published maps are often brightened; bring them back to the real albedo.
-    let tone = body.tone.dot(Vec3::new(0.2126, 0.7152, 0.0722));
-    let gain = (tone / maps.color.mean_luminance().max(0.01)).clamp(0.3, 2.4);
+    let gain = load::map_gain(body, &maps.color);
     let has_clouds = maps.clouds.is_some();
     let night = maps.night.map(|p| images.add(map_image(p, true)));
     let clouds = maps.clouds.map(|p| images.add(map_image(p, false)));

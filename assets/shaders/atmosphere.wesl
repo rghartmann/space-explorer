@@ -4,7 +4,7 @@ import bevy_pbr::render::mesh_view_bindings::view;
 import bevy_pbr::prepass::utils::prepass_depth;
 
 const PI: f32 = 3.14159265;
-const STEPS: i32 = 14;
+const MAX_STEPS: f32 = 14.0;
 
 struct AtmosphereParams {
     eye: vec4<f32>,
@@ -76,6 +76,12 @@ fn map_uv(dir: vec3<f32>) -> vec2<f32> {
     return vec2(fract(u + 1.0), 0.5 - asin(clamp(dir.y, -1.0, 1.0)) / PI);
 }
 
+// Noise that repeats every `period` km, averaged over the size of a pixel.
+fn puffs(q: vec3<f32>, period: f32, km_per_pixel: f32) -> f32 {
+    let lod = log2(max(km_per_pixel / p.fx.y * 64.0 / period, 1.0));
+    return textureSampleLevel(noise_map, noise_sampler, q / period, lod).r - 0.5;
+}
+
 fn coverage(pos: vec3<f32>, km_per_pixel: f32) -> f32 {
     let on_map = p.to_planet * pos;
     let q = on_map / p.fx.y;
@@ -85,10 +91,10 @@ fn coverage(pos: vec3<f32>, km_per_pixel: f32) -> f32 {
     // Without a map there is only noise, which must vanish before it visibly repeats.
     let farther = select(smoothstep(1.0, 7.0, km_per_pixel), smoothstep(6.0, 60.0, km_per_pixel), p.cloud.w > 0.5);
     // Fluffy detail at several sizes; each fades out before it could alias.
-    let n1 = textureSampleLevel(noise_map, noise_sampler, (q + drift) / 210.0, 0.0).r - 0.5;
-    let n2 = textureSampleLevel(noise_map, noise_sampler, (q + drift * 1.6) / 61.0, 0.0).r - 0.5;
-    let n3 = textureSampleLevel(noise_map, noise_sampler, (q + drift * 2.4) / 17.0, 0.0).r - 0.5;
-    let n4 = textureSampleLevel(noise_map, noise_sampler, (q + drift * 3.0) / 4.7, 0.0).r - 0.5;
+    let n1 = puffs(q + drift, 210.0, km_per_pixel);
+    let n2 = puffs(q + drift * 1.6, 61.0, km_per_pixel);
+    let n3 = puffs(q + drift * 2.4, 17.0, km_per_pixel);
+    let n4 = puffs(q + drift * 3.0, 4.7, km_per_pixel);
     let shape = (n1 * 0.6 + n2 * 0.5) * (1.0 - farther) + n3 * 0.42 * (1.0 - far * 0.8) * (1.0 - farther) + n4 * 0.3 * (1.0 - far);
     var c = p.cloud.z;
     if p.cloud.z >= 0.99 {
@@ -103,6 +109,37 @@ fn coverage(pos: vec3<f32>, km_per_pixel: f32) -> f32 {
         return mix(carved * carved * (1.6 - 0.6 * carved), smoothstep(0.1, 1.0, c), farther * 0.85 + 0.15);
     }
     return smoothstep(0.4, 0.9, c + shape);
+}
+
+// Colour and opacity of the cloud layer where the ray meets it, `t` km away.
+fn cloud_layer(ray: vec3<f32>, t: f32, pixel: f32, cos_sun: f32) -> vec4<f32> {
+    let pos = p.eye.xyz + ray * t;
+    let up = normalize(pos);
+    let slant = max(abs(dot(up, ray)), 0.06);
+    let dens = coverage(pos, t * pixel / sqrt(slant));
+    if dens <= 0.001 {
+        return vec4(0.0);
+    }
+    let sun = p.sun.xyz;
+    let mu_s = dot(up, sun);
+    let a = 1.0 - pow(1.0 - min(dens * p.cloud_color.w, 0.995), 1.0 / max(slant, 0.35));
+    // Thicker towards the sun means darker underneath.
+    let toward = coverage(pos + sun * 3.0, t * pixel);
+    let below = select(1.0, 0.45, p.eye.w < p.cloud.x);
+    let shade = mix(1.0, 0.5, toward) * mix(1.0, below, dens);
+    let direct = sun_transmittance(p.cloud.x, mu_s) * smoothstep(-0.08, 0.1, mu_s);
+    let rim = 1.0 + 2.5 * pow(max(cos_sun, 0.0), 12.0) * (1.0 - dens);
+    let air_tint = p.rayleigh.rgb / max(p.rayleigh.r, max(p.rayleigh.g, p.rayleigh.b));
+    let sky = (0.05 + 0.13 * air_tint) * smoothstep(-0.15, 0.3, mu_s);
+    // An unbroken deck gets its markings from the map instead of gaps.
+    var mark = vec3(1.0);
+    if p.cloud.z >= 0.99 && p.cloud.w > 0.5 {
+        let texels = f32(textureDimensions(cloud_map).x);
+        let lod = max(log2(t * pixel * texels / (2.0 * PI * p.shape.x)), 0.0);
+        let m = textureSampleLevel(cloud_map, map_sampler, map_uv(p.to_planet * up), lod).r;
+        mark = mix(vec3(0.62, 0.47, 0.33), vec3(1.0), m);
+    }
+    return vec4(mark * p.cloud_color.rgb * (direct * shade * rim * 0.75 + sky) / PI * 1.25, a);
 }
 
 // The rainbow of the make-believe world: always opposite the sun, standing on the horizon.
@@ -183,45 +220,34 @@ fn fragment(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
         if c.y > t0 && c.y < t1 { cross_b = c.y; }
     }
 
+    // Worked out before the loop below: inside it, this much code is slow even when skipped.
+    var near_cloud = vec4(0.0);
+    var far_cloud = vec4(0.0);
+    if cross_a > 0.0 {
+        near_cloud = cloud_layer(ray, cross_a, pixel, cos_sun);
+    }
+    // Nothing shows through a solid cloud.
+    if cross_b > 0.0 && near_cloud.a < 0.996 {
+        far_cloud = cloud_layer(ray, cross_b, pixel, cos_sun);
+    }
+
     var light = vec3(0.0);
     var through = vec3(1.0);
     var prev = t0;
     let jitter = fract(52.9829189 * fract(dot(frag.xy, vec2(0.06711056, 0.00583715))));
-    for (var i = 0; i < STEPS; i++) {
+    // A short way through the air needs few steps, a view to the horizon many.
+    let steps = i32(clamp(4.0 + 2.5 * (t1 - t0) / p.rayleigh.w, 4.0, MAX_STEPS));
+    for (var i = 0; i < steps; i++) {
         // Short steps near the camera, longer ones far away.
-        let f = f32(i + 1) / f32(STEPS);
+        let f = f32(i + 1) / f32(steps);
         let next = t0 + (t1 - t0) * mix(f, f * f, 0.75);
-        for (var k = 0; k < 2; k++) {
-            let tc = select(cross_b, cross_a, k == 0);
-            if tc > prev && tc <= next {
-                let pos = eye + ray * tc;
-                let up = normalize(pos);
-                let slant = max(abs(dot(up, ray)), 0.06);
-                let dens = coverage(pos, tc * pixel / sqrt(slant));
-                if dens > 0.001 {
-                    let mu_s = dot(up, sun);
-                    let a = 1.0 - pow(1.0 - min(dens * p.cloud_color.w, 0.995), 1.0 / max(slant, 0.35));
-                    // Thicker towards the sun means darker underneath.
-                    let toward = coverage(pos + sun * 3.0, tc * pixel);
-                    let below = select(1.0, 0.45, h0 < p.cloud.x);
-                    let shade = mix(1.0, 0.5, toward) * mix(1.0, below, dens);
-                    let direct = sun_transmittance(p.cloud.x, mu_s) * smoothstep(-0.08, 0.1, mu_s);
-                    let rim = 1.0 + 2.5 * pow(max(cos_sun, 0.0), 12.0) * (1.0 - dens);
-                    let air_tint = p.rayleigh.rgb / max(p.rayleigh.r, max(p.rayleigh.g, p.rayleigh.b));
-                    let sky = (0.05 + 0.13 * air_tint) * smoothstep(-0.15, 0.3, mu_s);
-                    // An unbroken deck gets its markings from the map instead of gaps.
-                    var mark = vec3(1.0);
-                    if p.cloud.z >= 0.99 && p.cloud.w > 0.5 {
-                        let texels = f32(textureDimensions(cloud_map).x);
-                        let lod = max(log2(tc * pixel * texels / (2.0 * PI * p.shape.x)), 0.0);
-                        let m = textureSampleLevel(cloud_map, map_sampler, map_uv(p.to_planet * up), lod).r;
-                        mark = mix(vec3(0.62, 0.47, 0.33), vec3(1.0), m);
-                    }
-                    let lit = mark * p.cloud_color.rgb * (direct * shade * rim * 0.75 + sky) / PI * 1.25;
-                    light += through * lit * a;
-                    through *= 1.0 - a;
-                }
-            }
+        if near_cloud.a > 0.0 && cross_a > prev && cross_a <= next {
+            light += through * near_cloud.rgb * near_cloud.a;
+            through *= 1.0 - near_cloud.a;
+        }
+        if far_cloud.a > 0.0 && cross_b > prev && cross_b <= next {
+            light += through * far_cloud.rgb * far_cloud.a;
+            through *= 1.0 - far_cloud.a;
         }
         let dt = next - prev;
         let t = prev + dt * (0.35 + 0.3 * jitter);

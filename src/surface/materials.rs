@@ -345,13 +345,37 @@ pub fn noise_volume() -> Image {
             }
         }
     }
-    let mut img = Image::new(
+    // Seen from far away, neighbouring pixels are many texels apart. Without smaller copies
+    // that is slow to read and gives meaningless speckles.
+    let (mut start, mut n) = (0, N);
+    while n > 1 {
+        let half = n / 2;
+        for z in 0..half {
+            for y in 0..half {
+                for x in 0..half {
+                    for c in 0..4 {
+                        let sum: u32 = (0..8)
+                            .map(|k| {
+                                let (x, y, z) = (x * 2 + (k & 1), y * 2 + (k >> 1 & 1), z * 2 + (k >> 2));
+                                data[start + ((z * n + y) * n + x) * 4 + c] as u32
+                            })
+                            .sum();
+                        data.push(((sum + 4) / 8) as u8);
+                    }
+                }
+            }
+        }
+        start += n * n * n * 4;
+        n = half;
+    }
+    let mut img = Image::new_uninit(
         Extent3d { width: N as u32, height: N as u32, depth_or_array_layers: N as u32 },
         TextureDimension::D3,
-        data,
         TextureFormat::Rgba8Unorm,
         RenderAssetUsages::RENDER_WORLD,
     );
+    img.texture_descriptor.mip_level_count = N.ilog2() + 1;
+    img.data = Some(data);
     img.sampler = sampler(ImageAddressMode::Repeat);
     img
 }
@@ -373,6 +397,18 @@ mod tests {
         let dusk = sunlight(&air, 6371.0, 0.0, 0.0);
         assert!(noon.min_element() > 0.7, "{noon}");
         assert!(dusk.x > 3.0 * dusk.z && dusk.x < 0.5 * noon.x, "{dusk}");
+    }
+
+    #[test]
+    fn distant_noise_is_calm() {
+        let img = noise_volume();
+        let data = img.data.unwrap();
+        let sizes: Vec<usize> = (0..7).map(|m| (64usize >> m).pow(3) * 4).collect();
+        assert_eq!(img.texture_descriptor.mip_level_count, 7);
+        assert_eq!(data.len(), sizes.iter().sum::<usize>());
+        // The smallest copy is the average of everything, about half way.
+        let last = &data[data.len() - 4..];
+        assert!(last[..2].iter().all(|v| (118..=137).contains(v)), "{last:?}");
     }
 
     #[test]

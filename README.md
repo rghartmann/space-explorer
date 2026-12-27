@@ -46,6 +46,7 @@ You cannot crash: the ship slows down by itself near the ground.
 | `src/flight.rs` | Open-space flight and autopilot |
 | `scripts/generate_world_maps.py` | Generates the maps that do not exist in reality |
 | `cargo run -- --bake-aphora` | Redraws Aphora's maps from the game's own terrain |
+| `cargo run --release -- --bake-globes` | Redraws the globes seen from open space from the detailed maps |
 | `scripts/export_dragon.py` | Rebuilds the dragon model with baked textures (Blender) |
 | `scripts/generate_dragon_sounds.py` | Synthesises the dragon sounds |
 | `scripts/make_ground_light_maps.py` | Packs roughness and occlusion maps for the ground textures |

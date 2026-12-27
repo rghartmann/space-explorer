@@ -31,7 +31,7 @@ pub fn adapt_lighting(
     mut ambient: Query<&mut AmbientLight, With<PilotCamera>>,
     mut sun: Query<(&mut DirectionalLight, &mut CascadeShadowConfig), With<SunDirectionalLight>>,
     ship: Query<Entity, With<Ship>>,
-    mut headlight: Query<&mut SpotLight, With<Headlight>>,
+    mut headlight: Query<(&mut SpotLight, &mut Visibility), With<Headlight>>,
     #[cfg(feature = "autoplay")] keep_off: Option<Res<super::KeepShadowsOff>>,
 ) {
     #[cfg(feature = "autoplay")]
@@ -101,7 +101,12 @@ pub fn adapt_lighting(
     }
 
     match headlight.single_mut() {
-        Ok(mut l) => l.intensity += (lamp * 9.0e6 - l.intensity) * k,
+        Ok((mut l, mut shown)) => {
+            l.intensity += (lamp * 9.0e6 - l.intensity) * k;
+            // Even a dark lamp is worked out for every pixel in its reach.
+            let on = l.intensity > 50.0;
+            shown.set_if_neq(if on { Visibility::Inherited } else { Visibility::Hidden });
+        }
         Err(_) => {
             if let Ok(ship) = ship.single() {
                 let id = commands

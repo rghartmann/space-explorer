@@ -2,6 +2,8 @@
 
 use std::path::PathBuf;
 
+use bevy::prelude::*;
+
 use super::bodies::{Body, GROUND_LAYERS};
 use super::height::HeightMap;
 use super::materials::Pixels;
@@ -120,4 +122,51 @@ pub fn load_ground() -> GroundTextures {
         })
         .collect();
     GroundTextures { color, normal, complete }
+}
+
+/// Brightness correction for a world's colour map. Published maps are often brightened;
+/// this brings them back to the real albedo.
+pub fn map_gain(body: &Body, map: &Pixels) -> f32 {
+    let tone = body.tone.dot(Vec3::new(0.2126, 0.7152, 0.0722));
+    (tone / map.mean_luminance().max(0.01)).clamp(0.3, 2.4)
+}
+
+/// Redraws the globes seen from open space out of the detailed maps, with the colours the
+/// ground has during a visit, so that nothing changes on arrival.
+/// Run with `cargo run --release -- --bake-globes`.
+pub fn bake_globes() {
+    for body in super::bodies::BODIES {
+        // Earth's map has black seas, which need its air; Aphora is drawn by `--bake-aphora`.
+        if body.has_ocean {
+            continue;
+        }
+        let Some(map) = color(asset_dir().join("planets").join(format!("{}_color.jpg", body.key))) else {
+            println!("{}: no map", body.name);
+            continue;
+        };
+        let gain = map_gain(body, &map);
+        // Venus shows only the top of its unbroken clouds.
+        let deck = body.clouds.filter(|c| c.coverage >= 0.99 && !body.gas).and_then(|c| {
+            Some((c, color(asset_dir().join("planets").join(format!("{}_clouds.jpg", body.key)))?))
+        });
+        let Some((w, h, pixels)) = deck.as_ref().map_or(&map, |d| &d.1).shrunk(4096) else { continue };
+        let mut out = Vec::with_capacity(w * h * 3);
+        for px in pixels {
+            // The same sums as in terrain.wesl.
+            let c = Color::srgb_u8(px[0], px[1], px[2]).to_linear().to_vec3() * gain;
+            let gray = Vec3::splat(c.dot(Vec3::new(0.2126, 0.7152, 0.0722)));
+            let mut c = gray.lerp(c, body.vivid).clamp(Vec3::ZERO, Vec3::ONE);
+            if let Some((clouds, _)) = &deck {
+                // As in atmosphere.wesl.
+                c = Vec3::new(0.62, 0.47, 0.33).lerp(Vec3::ONE, px[0] as f32 / 255.0) * clouds.color * 0.75;
+            }
+            out.extend(Color::linear_rgb(c.x, c.y, c.z).to_srgba().to_u8_array_no_alpha());
+        }
+        let path = asset_dir().join("textures").join(format!("{}.jpg", body.key));
+        let saved = std::fs::File::create(&path).map_err(image::ImageError::IoError).and_then(|f| {
+            image::codecs::jpeg::JpegEncoder::new_with_quality(std::io::BufWriter::new(f), 90)
+                .encode(&out, w as u32, h as u32, image::ExtendedColorType::Rgb8)
+        });
+        println!("{}: {w} x {h}, brightness x{gain:.2}, {saved:?}", body.name);
+    }
 }

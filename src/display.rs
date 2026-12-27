@@ -10,9 +10,9 @@ use crate::components::PilotCamera;
 use crate::resources::AppState;
 
 /// Fractions of the window's physical resolution, sharpest first.
-const LEVELS: [f32; 6] = [1.0, 0.85, 0.72, 0.6, 0.5, 0.42];
+const LEVELS: [f32; 8] = [1.0, 0.92, 0.85, 0.78, 0.7, 0.6, 0.5, 0.42];
 /// Frame times (s) that make the picture coarser or finer.
-const TOO_SLOW: f32 = 1.0 / 48.0;
+const TOO_SLOW: f32 = 1.0 / 54.0;
 const FAST: f32 = 1.0 / 57.0;
 
 pub struct DisplayPlugin;
@@ -52,7 +52,7 @@ pub struct Quality {
 
 impl Default for Quality {
     fn default() -> Self {
-        Self { level: 2, average: 1.0 / 60.0, settled: 0.0, limit: None, fixed: false }
+        Self { level: 0, average: 1.0 / 60.0, settled: 0.0, limit: None, fixed: false }
     }
 }
 
@@ -98,7 +98,7 @@ impl Quality {
 
 fn choose_quality(time: Res<Time<Real>>, mut quality: ResMut<Quality>, windows: Query<&Window, With<PrimaryWindow>>) {
     // Background windows are throttled on purpose.
-    if windows.single().is_ok_and(|w| w.focused) {
+    if windows.single().is_ok_and(|w| w.focused) || cfg!(feature = "autoplay") {
         quality.step(time.delta_secs());
     }
 }

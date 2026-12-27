@@ -33,6 +33,10 @@ pub fn setup_scene(
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos() as u64)
         .unwrap_or(987654321);
+    // Scripted flights always start alike, so that their pictures can be compared.
+    if cfg!(feature = "autoplay") {
+        orbit_rng = 987654321;
+    }
 
     let mut next_orbit_angle = || -> f32 {
         orbit_rng = orbit_rng.wrapping_mul(6364136223846793005).wrapping_add(1);
@@ -480,7 +484,6 @@ pub fn setup_scene(
     let mercury_tex: Handle<Image> = asset_server.load("textures/mercury.jpg");
     let mercury_mesh = meshes.add(create_uv_sphere(2439.7, 192, 96));
     let mercury_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.75, 0.75, 0.75),
         base_color_texture: Some(mercury_tex.clone()),
         perceptual_roughness: 0.88,
         reflectance: 0.06,
@@ -517,7 +520,6 @@ pub fn setup_scene(
     let venus_tex: Handle<Image> = asset_server.load("textures/venus.jpg");
     let venus_mesh = meshes.add(create_uv_sphere(6051.8, 192, 96));
     let venus_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.88, 0.84, 0.75),
         base_color_texture: Some(venus_tex.clone()),
         perceptual_roughness: 0.58,
         reflectance: 0.65,
@@ -604,7 +606,6 @@ pub fn setup_scene(
     let moon_tex: Handle<Image> = asset_server.load("textures/moon.jpg");
     let moon_mesh = meshes.add(create_uv_sphere(1737.4, 96, 48));
     let moon_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.75, 0.75, 0.75),
         base_color_texture: Some(moon_tex.clone()),
         perceptual_roughness: 0.90,
         reflectance: 0.06,
@@ -641,7 +642,6 @@ pub fn setup_scene(
     let mars_tex: Handle<Image> = asset_server.load("textures/mars.jpg");
     let mars_mesh = meshes.add(create_uv_sphere(3389.5, 192, 96));
     let mars_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.78, 0.62, 0.50),
         base_color_texture: Some(mars_tex.clone()),
         perceptual_roughness: 0.82,
         reflectance: 0.12,
@@ -678,7 +678,6 @@ pub fn setup_scene(
     let ceres_tex: Handle<Image> = asset_server.load("textures/ceres.jpg");
     let ceres_mesh = meshes.add(create_uv_sphere(473.0, 96, 48));
     let ceres_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.75, 0.75, 0.75),
         base_color_texture: Some(ceres_tex.clone()),
         perceptual_roughness: 0.90,
         reflectance: 0.06,
@@ -791,7 +790,6 @@ pub fn setup_scene(
     let jupiter_tex: Handle<Image> = asset_server.load("textures/jupiter.jpg");
     let jupiter_mesh = meshes.add(create_uv_sphere(69911.0, 192, 96));
     let jupiter_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.88, 0.84, 0.78),
         base_color_texture: Some(jupiter_tex.clone()),
         perceptual_roughness: 0.65,
         reflectance: 0.35,
@@ -828,7 +826,7 @@ pub fn setup_scene(
         );
     let io_mesh = meshes.add(create_uv_sphere(1821.6, 192, 96));
     let io_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.90, 0.85, 0.25),
+        base_color_texture: Some(asset_server.load("textures/io.jpg")),
         perceptual_roughness: 0.72,
         reflectance: 0.20,
         ..default()
@@ -864,7 +862,7 @@ pub fn setup_scene(
         );
     let europa_mesh = meshes.add(create_uv_sphere(1560.8, 192, 96));
     let europa_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.90, 0.92, 0.96),
+        base_color_texture: Some(asset_server.load("textures/europa.jpg")),
         perceptual_roughness: 0.45,
         reflectance: 0.50,
         ..default()
@@ -900,7 +898,6 @@ pub fn setup_scene(
     let saturn_tex: Handle<Image> = asset_server.load("textures/saturn.jpg");
     let saturn_mesh = meshes.add(create_uv_sphere(58232.0, 192, 96));
     let saturn_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.88, 0.82, 0.74),
         base_color_texture: Some(saturn_tex.clone()),
         perceptual_roughness: 0.65,
         reflectance: 0.35,
@@ -1017,7 +1014,6 @@ pub fn setup_scene(
     let uranus_tex: Handle<Image> = asset_server.load("textures/uranus.jpg");
     let uranus_mesh = meshes.add(create_uv_sphere(25362.0, 192, 96));
     let uranus_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.75, 0.88, 0.90),
         base_color_texture: Some(uranus_tex.clone()),
         perceptual_roughness: 0.65,
         reflectance: 0.35,
@@ -1054,7 +1050,6 @@ pub fn setup_scene(
     let neptune_tex: Handle<Image> = asset_server.load("textures/neptune.jpg");
     let neptune_mesh = meshes.add(create_uv_sphere(24622.0, 192, 96));
     let neptune_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.70, 0.80, 0.95),
         base_color_texture: Some(neptune_tex.clone()),
         perceptual_roughness: 0.65,
         reflectance: 0.35,
@@ -1091,7 +1086,6 @@ pub fn setup_scene(
     let pluto_tex: Handle<Image> = asset_server.load("textures/pluto.jpg");
     let pluto_mesh = meshes.add(create_uv_sphere(1188.3, 192, 96));
     let pluto_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.78, 0.75, 0.72),
         base_color_texture: Some(pluto_tex.clone()),
         perceptual_roughness: 0.85,
         reflectance: 0.10,
@@ -1128,7 +1122,7 @@ pub fn setup_scene(
         );
     let charon_mesh = meshes.add(create_uv_sphere(606.0, 192, 96));
     let charon_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.75, 0.73, 0.70),
+        base_color_texture: Some(asset_server.load("textures/charon.jpg")),
         perceptual_roughness: 0.88,
         reflectance: 0.08,
         ..default()
@@ -1164,7 +1158,6 @@ pub fn setup_scene(
     let haumea_tex: Handle<Image> = asset_server.load("textures/haumea.jpg");
     let haumea_mesh = meshes.add(create_uv_sphere(1050.0, 192, 96));
     let haumea_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.85, 0.85, 0.85),
         base_color_texture: Some(haumea_tex.clone()),
         perceptual_roughness: 0.70,
         reflectance: 0.30,
@@ -1201,7 +1194,6 @@ pub fn setup_scene(
     let makemake_tex: Handle<Image> = asset_server.load("textures/makemake.jpg");
     let makemake_mesh = meshes.add(create_uv_sphere(715.0, 192, 96));
     let makemake_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.85, 0.85, 0.85),
         base_color_texture: Some(makemake_tex.clone()),
         perceptual_roughness: 0.75,
         reflectance: 0.20,
@@ -1238,7 +1230,6 @@ pub fn setup_scene(
     let eris_tex: Handle<Image> = asset_server.load("textures/eris.jpg");
     let eris_mesh = meshes.add(create_uv_sphere(1163.0, 192, 96));
     let eris_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.85, 0.85, 0.85),
         base_color_texture: Some(eris_tex.clone()),
         perceptual_roughness: 0.60,
         reflectance: 0.45,
@@ -1654,6 +1645,9 @@ fn start_background_loading(
         "textures/haumea.jpg",
         "textures/makemake.jpg",
         "textures/eris.jpg",
+        "textures/io.jpg",
+        "textures/europa.jpg",
+        "textures/charon.jpg",
         "textures/aphora.png",
         "textures/aphora_ring1.png",
         "textures/aphora_ring2.png",

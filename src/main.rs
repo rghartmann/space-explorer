@@ -32,6 +32,12 @@ fn main() {
         surface::aphora::bake();
         return;
     }
+    if std::env::args().any(|a| a == "--bake-globes") {
+        surface::load::bake_globes();
+        return;
+    }
+    // Scripted flights draw off-screen, unless they are to behave like the real game.
+    let hidden = cfg!(feature = "autoplay") && std::env::var_os("AUTOPLAY_WINDOW").is_none();
     let mut app = App::new();
     app
         .insert_resource(ClearColor(Color::srgb(0.001, 0.001, 0.003)))
@@ -46,12 +52,12 @@ fn main() {
         .add_plugins(DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window {
                 title: "Space Explorer - Solar System Exploration & Auto-Pilot".into(),
-                mode: if cfg!(feature = "autoplay") {
+                mode: if hidden {
                     WindowMode::Windowed
                 } else {
                     WindowMode::BorderlessFullscreen(MonitorSelection::Primary)
                 },
-                focused: !cfg!(feature = "autoplay"),
+                focused: !hidden,
                 ..default()
             }),
             ..default()

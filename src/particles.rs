@@ -14,7 +14,7 @@ impl Plugin for ParticlePlugin {
             .add_systems(Update, light_plumes.run_if(resource_exists::<ParticleAssets>))
             .add_systems(
                 Update,
-                (thruster_particle_system, update_thruster_particles_system, animate_plumes)
+                (thruster_particle_system, update_thruster_particles_system, animate_plumes, hide_dark_lamps)
                     .run_if(in_state(AppState::InGame)),
             );
     }
@@ -438,6 +438,13 @@ fn light_plumes(
                 commands.entity(ship).add_child(blob);
             }
         }
+    }
+}
+
+/// Even a dark lamp is worked out for every pixel in its reach.
+fn hide_dark_lamps(mut lamps: Query<(&PointLight, &mut Visibility), With<ThrusterLight>>) {
+    for (lamp, mut shown) in &mut lamps {
+        shown.set_if_neq(if lamp.intensity > 1.0 { Visibility::Inherited } else { Visibility::Hidden });
     }
 }
 
