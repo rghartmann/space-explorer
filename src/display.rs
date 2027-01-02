@@ -11,9 +11,10 @@ use crate::resources::AppState;
 
 /// Fractions of the window's physical resolution, sharpest first.
 const LEVELS: [f32; 8] = [1.0, 0.92, 0.85, 0.78, 0.7, 0.6, 0.5, 0.42];
-/// Frame times (s) that make the picture coarser or finer.
-const TOO_SLOW: f32 = 1.0 / 54.0;
-const FAST: f32 = 1.0 / 57.0;
+/// Frame times (s) that make the picture coarser or finer. Anything from 30 to 60 pictures per
+/// second is smooth enough here; sharpness matters more.
+const TOO_SLOW: f32 = 1.0 / 32.0;
+const FAST: f32 = 1.0 / 42.0;
 
 pub struct DisplayPlugin;
 

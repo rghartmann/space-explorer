@@ -76,9 +76,14 @@ pub struct AtmosphereParams {
     pub cloud_color: Vec4,
     /// altitude, thickness, coverage, has map
     pub cloud: Vec4,
-    /// Entry-heating glow 0..1, size of the clouds relative to Earth's.
+    /// Entry-heating glow 0..1, size of the clouds relative to Earth's, rainbow, solid clouds.
     pub fx: Vec4,
     pub to_planet: Mat3,
+    /// Camera axes, for the clouds' own picture: right and up reach to its edge.
+    /// w of the first: size of a pixel at distance 1.
+    pub right: Vec4,
+    pub above: Vec4,
+    pub ahead: Vec4,
 }
 
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone)]
@@ -93,6 +98,9 @@ pub struct AtmosphereMaterial {
     pub noise: Handle<Image>,
     #[texture(5)]
     pub sun_table: Handle<Image>,
+    /// The solid clouds, drawn beforehand (see `clouds.rs`).
+    #[texture(6)]
+    pub cloud_picture: Handle<Image>,
 }
 
 impl Material for AtmosphereMaterial {

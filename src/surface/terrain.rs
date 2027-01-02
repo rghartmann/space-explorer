@@ -100,6 +100,8 @@ impl Key {
 
 struct PatchData {
     centre: DVec3,
+    /// Distance of its highest point from the planet's centre, km.
+    top: f64,
     positions: Vec<[f32; 3]>,
     normals: Vec<[f32; 3]>,
     uvs: Vec<[f32; 2]>,
@@ -129,11 +131,13 @@ fn build_patch(field: &HeightField, key: Key) -> PatchData {
         }
     }
 
+    let top = pts.iter().map(|p| p.length()).fold(0.0, f64::max);
     let period = |v: DVec3| v - (v / DETAIL_PERIOD).floor() * DETAIL_PERIOD;
     let base = period(centre);
     let total = n * n + 4 * n;
     let mut out = PatchData {
         centre,
+        top,
         positions: Vec::with_capacity(total),
         normals: Vec::with_capacity(total),
         uvs: Vec::with_capacity(total),
@@ -210,6 +214,7 @@ fn patch_indices() -> Vec<u32> {
 struct Patch {
     entity: Entity,
     last_used: u32,
+    top: f64,
 }
 
 #[derive(Component)]
@@ -227,6 +232,8 @@ pub struct Terrain {
     max_depth: u8,
     frame: u32,
     shown: Vec<Key>,
+    /// No ground anywhere lies deeper than this, km from the centre.
+    floor: f64,
 }
 
 impl Terrain {
@@ -234,7 +241,9 @@ impl Terrain {
         // Finest cells are about 2-4 m; cloud decks do not need that.
         let finest = if field.body.gas { 0.5 } else { 0.0025 };
         let cells = field.radius * std::f64::consts::FRAC_PI_2 / (CELLS as f64 * finest);
+        let low = if field.body.has_ocean { -1.0 } else { field.body.relief().0 };
         Self {
+            floor: field.radius * field.body.shape.min_element() + low,
             max_depth: cells.log2().ceil().clamp(2.0, 20.0) as u8,
             field,
             material,
@@ -282,6 +291,18 @@ impl Terrain {
         dist < size * SPLIT
     }
 
+    /// True if the curve of the planet itself hides a patch whose highest point is `top`.
+    fn beyond_horizon(&self, key: Key, top: f64, eye: DVec3) -> bool {
+        let eye_r = eye.length();
+        if eye_r <= self.floor || top <= self.floor {
+            return false;
+        }
+        let angle = (eye / eye_r).dot(key.dir(0.5, 0.5)).clamp(-1.0, 1.0).acos();
+        let reach = key.size_km(self.field.radius) * 0.71 / self.field.radius;
+        // As far as the eye sees along a smooth ball, plus how far off a summit peeks over it.
+        angle - reach > (self.floor / eye_r).acos() + (self.floor / top).acos()
+    }
+
     fn visit(&mut self, key: Key, eye: DVec3, wanted: &mut Vec<(f64, Key)>) {
         if self.wants_split(key, eye) {
             let mut ready = true;
@@ -304,7 +325,10 @@ impl Terrain {
         }
         if let Some(p) = self.patches.get_mut(&key) {
             p.last_used = self.frame;
-            self.shown.push(key);
+            let top = p.top;
+            if !self.beyond_horizon(key, top, eye) {
+                self.shown.push(key);
+            }
         }
     }
 }
@@ -358,7 +382,7 @@ pub fn update_terrain(
         }
         let entity = e.id();
         let last_used = terrain.frame;
-        terrain.patches.insert(key, Patch { entity, last_used });
+        terrain.patches.insert(key, Patch { entity, last_used, top: data.top });
     }
 
     // Choose what to draw.
@@ -466,6 +490,35 @@ mod tests {
                     assert!(terrain.wants_split(key, eye), "{name} at {elevation} km stops at depth {depth}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn only_ground_behind_the_horizon_is_left_out() {
+        for (name, radius) in [("Earth", 6371.0), ("Moon", 1737.4), ("Haumea", 1050.0)] {
+            let body = find(name).unwrap();
+            let terrain = Terrain::new(Arc::new(HeightField::new(body, radius, None)), Handle::default());
+            let dir = DVec3::new(0.2, 0.3, -0.7).normalize();
+            let eye = dir * (radius + body.bulge(dir, radius) + 0.01);
+            let mut hidden = 0;
+            for face in 0..6 {
+                for i in 0..32 * 32 {
+                    let key = Key { face, depth: 5, x: i % 32, y: i / 32 };
+                    let d = key.dir(0.5, 0.5);
+                    let top = radius + body.bulge(d, radius) + 8.0;
+                    if !terrain.beyond_horizon(key, top, eye) {
+                        continue;
+                    }
+                    hidden += 1;
+                    // The straight line to every corner has to pass through the solid planet.
+                    for (u, v) in [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0), (0.5, 0.5)] {
+                        let line = key.dir(u, v) * top - eye;
+                        let t = (-eye.dot(line) / line.length_squared()).clamp(0.0, 1.0);
+                        assert!((eye + line * t).length() < terrain.floor, "{name}: {key:?} is in view");
+                    }
+                }
+            }
+            assert!(hidden > 2000, "{name}: only {hidden} of 6144 patches left out");
         }
     }
 

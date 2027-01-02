@@ -129,6 +129,9 @@ pub fn noise(p: DVec3, seed: u32) -> f64 {
     )
 }
 
+/// Distance between the largest of the added hills, km.
+const HILLS_FROM: f64 = 2.4;
+
 /// One size class of craters; `cell` is the grid spacing in km.
 fn craters(p: DVec3, cell: f64, seed: u32, density: f64) -> f64 {
     let q = p / cell;
@@ -242,6 +245,12 @@ impl HeightField {
             i += 1;
         }
 
+        // Shores stay where the map has them, and the sea stays level.
+        let dry = if self.body.has_ocean { (h / 0.08).clamp(0.0, 1.0) } else { 1.0 };
+        if dry > 0.0 {
+            h += self.hills(p, keep) * dry * (1.0 - ridged * 0.8);
+        }
+
         if self.body.craters > 0.0 {
             // Larger craters are already in the elevation maps.
             let mut c = (cell * 1.5).min(24.0);
@@ -263,6 +272,28 @@ impl HeightField {
         h += self.body.bulge(dir, self.radius);
         let height = if self.body.has_ocean { h.max(0.0) } else { h };
         Sample { height, ground: h }
+    }
+
+    /// Rolling hills, km. The maps are too coarse to have them, which makes plains look flat.
+    /// Mountains are rugged enough already.
+    fn hills(&self, p: DVec3, keep: impl Fn(f64, f64) -> f64) -> f64 {
+        let (mut wl, mut amp) = (HILLS_FROM, HILLS_FROM * 0.055);
+        if keep(wl, 2.0) <= 0.0 {
+            return 0.0;
+        }
+        // Some regions are hillier than others, but none is perfectly flat.
+        let region = (noise(p / 17.0, self.seed.wrapping_add(700)) * 1.1 + 0.65).clamp(0.3, 1.2);
+        let mut h = 0.0;
+        for i in 0..4 {
+            let k = keep(wl, 2.0);
+            if k <= 0.0 {
+                break;
+            }
+            h += noise(p / wl, self.seed.wrapping_add(701 + i)) * amp * k;
+            wl *= 0.34;
+            amp *= 0.33;
+        }
+        h * region
     }
 
     fn cloud_tops(&self, p: DVec3, keep: impl Fn(f64, f64) -> f64) -> Sample {
@@ -335,7 +366,26 @@ impl HeightField {
     }
 
     /// Finds the flattest dry spot within `reach` km of `dir`.
+    #[cfg(any(test, feature = "autoplay"))]
     pub fn flattest_near(&self, dir: DVec3, reach: f64) -> DVec3 {
+        self.flattest_with_view(dir, reach, None)
+    }
+
+    /// Whether nothing stands in the way when looking from the ground at `dir` towards `far`,
+    /// something in the sky (both in the planet's frame).
+    fn sees(&self, dir: DVec3, far: DVec3) -> bool {
+        let eye = dir * (self.radius + self.surface(dir).height + 0.003);
+        // Steps grow with the distance, and so does the margin for what lies between them.
+        (0..36).map(|i| 0.03 * 1.27f64.powi(i)).all(|t| {
+            let p = eye + far * t;
+            let d = p.normalize();
+            p.length() > self.radius + self.sample(d, (t * 0.02).max(FINEST_SPACING)).height + t * 0.012
+        })
+    }
+
+    /// Finds the flattest dry spot within `reach` km of `dir`, preferably one from where
+    /// `view` can be seen, if given.
+    pub fn flattest_with_view(&self, dir: DVec3, reach: f64, view: Option<DVec3>) -> DVec3 {
         let (e, n) = tangents(dir);
         let mut best = (f64::MIN, dir);
         // Over a lake or the sea, look further and further away for a shore.
@@ -347,7 +397,8 @@ impl HeightField {
                 let d = (dir + e * (r * a.cos()) + n * (r * a.sin())).normalize();
                 let wet = self.body.has_ocean && self.surface(d).ground <= 0.004;
                 let flat = self.normal(d, 0.012).dot(d) + self.normal(d, 0.06).dot(d);
-                let score = flat - if wet { 1.0 } else { 0.0 } - i as f64 * 0.0002;
+                let blocked = view.is_some_and(|v| !self.sees(d, v));
+                let score = flat - if blocked { 0.3 } else { 0.0 } - if wet { 1.0 } else { 0.0 } - i as f64 * 0.0002;
                 if score > best.0 {
                     best = (score, d);
                 }
@@ -390,6 +441,27 @@ mod tests {
         let f = HeightField::new(find("Moon").unwrap(), 1737.4, None);
         let d = f.flattest_near(direction(1.0, 23.0), 1.0);
         assert!(f.normal(d, 0.012).dot(d) > 0.97, "landing spot too steep");
+    }
+
+    #[test]
+    fn plains_have_rolling_hills() {
+        // A map without any relief, 200 m above the sea.
+        let map = || HeightMap::new(64, 32, &vec![33_587u16; 64 * 32], (-8000.0, 8000.0));
+        for (name, radius) in [("Earth", 6371.0), ("Mars", 3389.5), ("Moon", 1737.4)] {
+            let f = HeightField::new(find(name).unwrap(), radius, Some(map()));
+            let mut rise = 0.0;
+            for i in 0..40 {
+                // Highest minus lowest point along 3 km.
+                let (start, (e, _)) = (direction(i as f64, i as f64 * 9.0), tangents(direction(i as f64, i as f64 * 9.0)));
+                let line = (0..60).map(|k| f.surface((start + e * (k as f64 * 0.05 / radius)).normalize()).height);
+                let (low, high) = line.fold((f64::MAX, f64::MIN), |(a, b), h| (a.min(h), b.max(h)));
+                rise += (high - low) * 1000.0 / 40.0;
+                let spot = f.flattest_near(start, 1.5);
+                assert!(f.normal(spot, 0.012).dot(spot) > 0.97, "{name}: nowhere to land");
+            }
+            println!("{name}: {rise:.0} m");
+            assert!((40.0..400.0).contains(&rise), "{name}: {rise:.0} m");
+        }
     }
 
     #[test]

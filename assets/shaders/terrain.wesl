@@ -257,6 +257,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         // Patchiness at the scale of fields and hillsides.
         albedo *= 1.0 + near * wobble.y * 0.5;
         bump = d.bump * fade;
+        // Hills too far away for the mesh to show their smaller humps still catch the light.
+        let humps = smoothstep(0.3, 3.0, m_per_pixel) * (1.0 - smoothstep(30.0, 120.0, m_per_pixel));
+        if humps > 0.0 {
+            let wide = noise_at(p, 512.0).rg - 0.5;
+            let tight = noise_at(p, 128.0).rg - 0.5;
+            bump += (vec3(wide.r, tight.r, wide.g) * 0.8 + vec3(tight.g, wide.g, tight.r) * 0.5) * humps;
+        }
         // Hollows between stones and blades are shaded, and smooth spots catch the light.
         let grain = fade * (1.0 - smoothstep(0.3, 6.0, m_per_pixel));
         albedo *= mix(1.0, clamp(d.light.y / max(usual.y, 0.3), 0.0, 1.12), grain * 0.9);

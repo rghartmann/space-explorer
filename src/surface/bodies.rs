@@ -203,7 +203,7 @@ pub static BODIES: &[Body] = &[
         has_ocean: true,
         ground: Ground::Grass,
         air: Some(EARTH_AIR),
-        clouds: Some(Clouds { altitude: 5.0, thickness: 1.6, color: Vec3::ONE, opacity: 0.92, coverage: 0.45 }),
+        clouds: Some(Clouds { altitude: 5.0, thickness: 2.6, color: Vec3::ONE, opacity: 0.92, coverage: 0.45 }),
         gravity: 9.81,
         temperature: "15 °C on average",
         day: "24 hours",
@@ -234,6 +234,7 @@ pub static BODIES: &[Body] = &[
         sites: &[
             Site { name: "Sea of Tranquility (Apollo 11)", lat: 0.67, lon: 23.47, fact: "On July 20, 1969, Neil Armstrong and Buzz Aldrin became the first people to walk on the Moon, right here." },
             Site { name: "Tycho Crater", lat: -43.3, lon: -11.4, fact: "You can see this crater from Earth. Look for bright lines spreading out from it!" },
+            Site { name: "Humboldt Crater", lat: -28.25, lon: 79.75, fact: "Look for the Earth! From here it always hangs low over the horizon, because the Moon keeps the same side turned towards us." },
             Site { name: "Hadley Rille (Apollo 15)", lat: 26.13, lon: 3.63, fact: "Astronauts drove the first Moon car here in 1971." },
             Site { name: "Copernicus Crater", lat: 9.6, lon: -20.1, fact: "This crater is 93 km wide and nearly 4 km deep." },
             Site { name: "Far Side Highlands", lat: 10.0, lon: 165.0, fact: "We never see this side from Earth, because the Moon always shows us the same face." },

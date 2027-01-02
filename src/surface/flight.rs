@@ -1,5 +1,7 @@
 //! Flying, landing and taking off near a world.
 
+use std::f32::consts::{PI, TAU};
+
 use bevy::input::mouse::MouseMotion;
 use bevy::math::{DQuat, DVec3};
 use bevy::prelude::*;
@@ -43,6 +45,10 @@ fn appeal(site: DVec3, up: DVec3, sun: DVec3) -> f64 {
     site.dot(up) * 0.5 - (site.dot(sun) - 0.4).abs()
 }
 
+/// Sine of the lowest and highest position in the sky where the neighbour planet and the
+/// landed ship fit into one view.
+const LOW_IN_THE_SKY: std::ops::Range<f64> = 0.08..0.3;
+
 /// Picks where to land: a famous place on the sunlit side when high up,
 /// otherwise the ground just ahead.
 pub fn choose_target(s: &Surface) -> (DVec3, Option<&'static Site>) {
@@ -52,17 +58,27 @@ pub fn choose_target(s: &Surface) -> (DVec3, Option<&'static Site>) {
         let ahead = s.to_planet(s.vel).normalize_or_zero() * (s.clearance * 1.5 / s.radius).min(0.05);
         return ((up + ahead).normalize(), None);
     }
+    let neighbour = s.neighbour.map(|n| s.to_planet(n));
+    let score = |site: DVec3| {
+        let view = neighbour.is_some_and(|n| LOW_IN_THE_SKY.contains(&site.dot(n)));
+        appeal(site, up, sun) + if view { 2.0 } else { 0.0 }
+    };
     let lit = s
         .body
         .sites
         .iter()
         .map(|site| (direction(site.lat, site.lon), site))
-        .filter(|(d, _)| d.dot(sun) > 0.2)
-        .max_by(|a, b| appeal(a.0, up, sun).total_cmp(&appeal(b.0, up, sun)));
+        .filter(|(d, _)| d.dot(sun) > 0.2 && neighbour.is_none_or(|n| d.dot(n) > LOW_IN_THE_SKY.start))
+        .max_by(|a, b| score(a.0).total_cmp(&score(b.0)));
     match lit {
         Some((d, site)) => (d, Some(site)),
         // No famous place in daylight: head for the sunlit side.
         None => {
+            if let Some(n) = neighbour {
+                // Where the neighbour stands low, on the side with the sun.
+                let side = (sun - n * sun.dot(n)).normalize_or(n.any_orthonormal_vector());
+                return ((side + n * 0.15).normalize(), None);
+            }
             let side = (up - sun * up.dot(sun)).normalize_or(sun.any_orthonormal_vector());
             ((sun * 0.42 + side * 0.9).normalize(), None)
         }
@@ -193,7 +209,8 @@ pub fn surface_flight_system(
                 && s.clearance < 25.0
                 && let Some(f) = &s.field
             {
-                target = f.flattest_near(target, if s.body.gas { 0.0 } else { 1.5 });
+                let view = s.neighbour.map(|n| s.to_planet(n));
+                target = f.flattest_with_view(target, if s.body.gas { 0.0 } else { 1.5 }, view);
                 refined = true;
             }
             s.phase = Phase::Landing { target, refined };
@@ -238,6 +255,7 @@ pub fn surface_flight_system(
                 s.landed_at = Some(Place { site: nearest_site(s) });
                 s.phase = Phase::Landed;
                 s.look = Vec2::ZERO;
+                s.admiring = s.neighbour.filter(|n| n.dot(up) > 0.03).map(|_| 0.0);
             }
         }
         Phase::Landed => {
@@ -297,7 +315,7 @@ pub fn surface_flight_system(
     ship.translation = Vec3::ZERO;
 
     if let Ok(mut cam) = camera.single_mut() {
-        follow(s, &time, mouse_delta, dt, &flight, &mut cam);
+        follow(s, &time, mouse_delta, dt, &flight, ship.rotation, &mut cam);
     }
 }
 
@@ -315,7 +333,8 @@ fn steer(
     };
     let rate = 1.1 * dt as f32;
     let yaw = -mouse.x * 0.0014 + axis(&[KeyCode::KeyA, KeyCode::ArrowLeft], &[KeyCode::KeyD, KeyCode::ArrowRight]) * rate;
-    let pitch = -mouse.y * 0.0014 + axis(&[KeyCode::ArrowUp], &[KeyCode::ArrowDown]) * rate;
+    // As with a control stick: up lowers the nose, down raises it.
+    let pitch = -mouse.y * 0.0014 + axis(&[KeyCode::ArrowDown], &[KeyCode::ArrowUp]) * rate;
     let roll = axis(&[KeyCode::KeyQ], &[KeyCode::KeyE]) * rate;
     let k = ease(9.0, dt) as f32;
     let w = &mut flight.angular_velocity;
@@ -341,25 +360,48 @@ fn steer(
     ship.rotation = ship.rotation.normalize();
 }
 
-fn follow(s: &mut Surface, time: &Time, mouse: Vec2, dt: f64, flight: &FlightState, cam: &mut Transform) {
+/// Lowest the camera swings around the ship; looking further up tilts it instead.
+const LOWEST: f32 = -0.12;
+
+/// Where to look (as in `Surface::look`) to see the direction `d`, given in the ship's axes,
+/// beside the ship rather than behind it.
+fn look_towards(d: Vec3) -> Vec2 {
+    let high = d.y.clamp(-1.0, 1.0).asin();
+    Vec2::new((-d.x).atan2(-d.z) + 0.3, LOWEST - (high - 0.19).max(0.0))
+}
+
+fn follow(s: &mut Surface, time: &Time, mouse: Vec2, dt: f64, flight: &FlightState, ship: Quat, cam: &mut Transform) {
     let hands_off = !matches!(s.phase, Phase::Free);
     if hands_off {
         s.look -= mouse * 0.003;
-        if s.phase == Phase::Landed && mouse == Vec2::ZERO {
+        if s.phase != Phase::Landed || mouse != Vec2::ZERO {
+            s.admiring = None;
+        }
+        if let (Some(t), Some(n)) = (s.admiring, s.neighbour) {
+            let mut want = look_towards(ship.inverse() * n.as_vec3());
+            // Hardly moving, so that it stays in view.
+            want.x += 0.1 * (t * 0.15).sin();
+            let turn = (want.x - s.look.x + PI).rem_euclid(TAU) - PI;
+            s.look += Vec2::new(turn, want.y - s.look.y) * ease(0.9, dt) as f32;
+            s.admiring = Some(t + dt as f32);
+        } else if s.phase == Phase::Landed && mouse == Vec2::ZERO {
             // A slow look around the landing site.
             s.look.x += 0.05 * dt as f32;
         }
-        s.look.y = s.look.y.clamp(-0.12, 1.2);
+        // On the ground there is time to look up at the sky.
+        let least = if s.phase == Phase::Landed { -1.5 } else { LOWEST };
+        s.look.y = s.look.y.clamp(least, 1.2);
     } else {
         s.look *= 1.0 - ease(3.0, dt) as f32;
     }
     let w = flight.angular_velocity;
     let distance = if s.phase == Phase::Landed { 5.2 } else { 4.4 };
-    let orbit = Quat::from_rotation_y(s.look.x) * Quat::from_rotation_x(-s.look.y);
+    let orbit = Quat::from_rotation_y(s.look.x) * Quat::from_rotation_x(-s.look.y.max(LOWEST));
+    let raise = Quat::from_rotation_x((LOWEST - s.look.y).max(0.0));
     let base = Vec3::new(0.0, 1.0, distance);
     let mut pos = orbit * base + Vec3::new(-w.x * 3.0, w.y * 2.0, 0.0);
     let bank = Quat::from_euler(EulerRot::YXZ, -w.x * 1.5, 0.0, -w.x * 4.0);
-    let mut rot = Transform::from_translation(pos).looking_at(Vec3::new(0.0, 0.4, 0.0), Vec3::Y).rotation * bank;
+    let mut rot = Transform::from_translation(pos).looking_at(Vec3::new(0.0, 0.4, 0.0), Vec3::Y).rotation * raise * bank;
 
     if s.heating > 0.01 {
         let t = time.elapsed_secs() * 50.0;
@@ -407,6 +449,8 @@ mod tests {
             look: Vec2::ZERO,
             heating: 0.0,
             landed_at: None,
+            neighbour: None,
+            admiring: None,
             load: None,
         });
         app.add_systems(Update, surface_flight_system);
@@ -452,6 +496,60 @@ mod tests {
             assert!(s.sun_height() > 0.1, "{name}: landed in the dark");
             press(&mut app, KeyCode::Space);
             fly(&mut app, 120.0, |s| s.altitude() > radius * 0.85);
+        }
+    }
+
+    /// The Moon as it is in the game: the Earth over longitude 0, the sun 98 degrees further east.
+    fn moon(map: Option<crate::surface::height::HeightMap>, start: DVec3) -> App {
+        let mut app = world("Moon", 1737.4, 1500.0);
+        let mut s = app.world_mut().resource_mut::<Surface>();
+        s.field = Some(Arc::new(HeightField::new(s.body, 1737.4, map)));
+        s.neighbour = Some(s.planet_to_world(direction(0.0, 0.0)));
+        s.to_sun = s.planet_to_world(direction(0.0, 98.0)).as_vec3();
+        s.pos = start * 3200.0;
+        app
+    }
+
+    #[test]
+    fn the_earth_is_in_view_after_landing_on_the_moon() {
+        let map = || crate::surface::load::load_maps(find("Moon").unwrap()).height;
+        for start in [DVec3::X, DVec3::NEG_X, DVec3::Y, DVec3::NEG_Y, DVec3::Z, DVec3::NEG_Z] {
+            let mut app = moon(map(), start);
+            let camera = app.world_mut().spawn((PilotCamera, Transform::default())).id();
+            press(&mut app, KeyCode::KeyL);
+            fly(&mut app, 200.0, |s| s.phase == Phase::Landed);
+            for _ in 0..600 {
+                step(&mut app);
+            }
+            let ship = *app.world_mut().query_filtered::<&Transform, With<Ship>>().single(app.world()).unwrap();
+            let cam = *app.world().get::<Transform>(camera).unwrap();
+            let s = app.world().resource::<Surface>();
+            let earth = s.neighbour.unwrap();
+            assert!(s.sun_height() > 0.2, "from {start}: landed in the dark");
+            // Within the 45 degree high picture, above the ship.
+            let d = (ship.rotation * cam.rotation).inverse() * earth.as_vec3();
+            let (x, y) = ((d.x / -d.z).atan().to_degrees(), (d.y / -d.z).atan().to_degrees());
+            assert!(d.z < 0.0 && x.abs() < 30.0 && (2.0..20.0).contains(&y), "from {start}: Earth at {x:.0}, {y:.0} degrees");
+            // No mountain in the way.
+            let field = s.field.as_ref().unwrap();
+            for i in 1..3000 {
+                let p = s.to_planet(s.pos + earth * (i as f64 * 0.1));
+                let ground = s.radius + field.sample(p.normalize(), 0.05).height;
+                assert!(p.length() > ground, "from {start}: hidden by ground {} km away", i as f64 * 0.1);
+            }
+        }
+    }
+
+    #[test]
+    fn arrow_up_lowers_the_nose() {
+        for (key, sign) in [(KeyCode::ArrowUp, -1.0), (KeyCode::ArrowDown, 1.0)] {
+            let mut app = world("Moon", 1737.4, 900.0);
+            app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(key);
+            for _ in 0..20 {
+                step(&mut app);
+            }
+            let ship = *app.world_mut().query_filtered::<&Transform, With<Ship>>().single(app.world()).unwrap();
+            assert!(ship.forward().y * sign > 0.01, "{key:?}: {}", ship.forward().y);
         }
     }
 

@@ -28,11 +28,13 @@ The first build takes several minutes. Bevy 0.20 needs Rust 1.97 or newer.
 | **W / S** | Faster / slower | Start or stop speeding up / slowing down |
 | **O** | Climb back to space | Move away |
 | **M** | Choose another world (click, or type its number) | Same |
-| **Mouse, arrows, A / D** | Steer; look around after landing | Steer |
+| **Mouse, arrows, A / D** | Steer (arrow up lowers the nose, arrow down raises it); look around after landing | Steer |
 | **Q / E** | Roll | Roll |
 | **X** | Stop | Stop |
 | **Left Shift** | Extra speed | |
 | **Esc** twice | Quit | Quit |
+
+On the Moon, **L** lands where the Earth stands above the horizon.
 
 You cannot crash: the ship slows down by itself near the ground.
 
@@ -40,8 +42,8 @@ You cannot crash: the ship slows down by itself near the ground.
 
 | Path | What it does |
 | :--- | :--- |
-| `src/surface/` | Everything near a world: `bodies.rs` (data, facts, landing sites), `height.rs` (elevation), `terrain.rs` (quadtree mesh), `flight.rs`, `lighting.rs`, `scatter.rs` (rocks and trees) |
-| `assets/shaders/` | Ground and atmosphere shaders (WESL) |
+| `src/surface/` | Everything near a world: `bodies.rs` (data, facts, landing sites), `height.rs` (elevation), `terrain.rs` (quadtree mesh), `flight.rs`, `lighting.rs`, `scatter.rs` (rocks and trees), `simplify.rs` (simpler meshes for distant ones), `clouds.rs` (draws the solid clouds at half size) |
+| `assets/shaders/` | Ground shader, and the atmosphere with its volumetric clouds (WESL) |
 | `src/display.rs` | Lowers the 3D resolution when the computer cannot keep up; text stays sharp |
 | `src/flight.rs` | Open-space flight and autopilot |
 | `scripts/generate_world_maps.py` | Generates the maps that do not exist in reality |

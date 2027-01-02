@@ -321,6 +321,9 @@ fn play(world: &mut World) {
                     }
                     world.insert_resource(crate::surface::KeepShadowsOff);
                 }
+                ("occlusion", _) => world.insert_resource(crate::surface::KeepOcclusionOff),
+                ("volume", _) => world.insert_resource(crate::surface::FlatClouds),
+                ("lod", _) => world.insert_resource(crate::surface::FullDetail),
                 ("planetlights", _) => {
                     for e in world.query_filtered::<Entity, With<crate::components::PlanetAreaLight>>().iter(world).collect::<Vec<_>>() {
                         world.despawn(e);
@@ -396,7 +399,7 @@ fn jump(world: &mut World, name: &str, radii: f64, at: Option<(f64, f64)>) {
         world.query::<(&Moon, &Transform)>().iter(world).map(|(m, t)| (m.name, m.radius, m.world_pos, t.rotation)),
     );
     let found = worlds.into_iter().find(|w| w.0 == name);
-    let Some((_, radius, centre, _)) = found else { return };
+    let Some((_, radius, centre, turned)) = found else { return };
     let mut found_entities: Vec<(Entity, &str)> =
         world.query::<(Entity, &Planet)>().iter(world).map(|(e, p)| (e, p.name)).collect();
     found_entities.extend(world.query::<(Entity, &Moon)>().iter(world).map(|(e, m)| (e, m.name)));
@@ -405,8 +408,12 @@ fn jump(world: &mut World, name: &str, radii: f64, at: Option<(f64, f64)>) {
     let sun = -centre.normalize();
     let up = match at {
         Some((lat, lon)) => {
-            // Turn the world until the place is in mid-morning light.
             let site = bodies::direction(lat, lon);
+            if name == "Moon" {
+                // It always faces the Earth, so the light there is what it is.
+                turned.as_dquat() * site
+            } else {
+            // Turn the world until the place is in mid-morning light.
             let height = |a: f32| ((Quat::from_rotation_y(a).as_dquat() * site).dot(sun) - 0.45).abs();
             let best = (0..720).map(|i| i as f32 * 0.008_727).min_by(|a, b| height(*a).total_cmp(&height(*b)));
             let rotation = Quat::from_rotation_y(best.unwrap_or(0.0));
@@ -416,6 +423,7 @@ fn jump(world: &mut World, name: &str, radii: f64, at: Option<(f64, f64)>) {
                 }
             }
             rotation.as_dquat() * site
+            }
         }
         None => (sun + DVec3::Y * 0.35 + sun.cross(DVec3::Y) * 0.4).normalize(),
     };

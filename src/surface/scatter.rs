@@ -1,6 +1,7 @@
 //! Rocks and trees around the ship when it is near the ground.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::visibility::VisibilityRange;
@@ -14,6 +15,7 @@ use bevy::render::render_resource::TextureFormat;
 use super::bodies::Ground;
 use super::flight::Phase;
 use super::height::{hash, tangents};
+use super::simplify;
 use super::terrain::Key;
 use super::{Surface, SurfaceEntity, UNITS_PER_KM, aphora};
 use crate::resources::AppState;
@@ -85,9 +87,13 @@ impl Plugin for ScatterPlugin {
     }
 }
 
+type Levels = Arc<[Handle<Mesh>; 3]>;
+
 struct Part {
     mesh: Handle<Mesh>,
     source: Handle<StandardMaterial>,
+    /// The mesh and two simpler ones for further away.
+    levels: Option<Levels>,
     /// The source material adjusted to the current world, in one or more colours.
     tinted: Vec<Handle<StandardMaterial>>,
 }
@@ -115,6 +121,27 @@ struct Fixed {
     solid: Option<(f64, f64)>,
 }
 
+/// Swaps a mesh for a simpler one when it is small on the screen.
+#[derive(Component)]
+struct Detail {
+    levels: Levels,
+    /// Distances (render units) at which the second and third mesh take over.
+    steps: [f32; 2],
+    now: usize,
+}
+
+/// The level of detail for a distance. Coming closer, the simpler mesh is kept a little
+/// longer, so that nothing flickers between two of them.
+fn level(distance: f32, steps: [f32; 2], now: usize) -> usize {
+    let past = |i: usize| distance > steps[i] * if now > i { 0.9 } else { 1.0 };
+    if past(1) { 2 } else { past(0) as usize }
+}
+
+/// Distances at which a model of size 1 gets simpler, in render units: about 90 and 40 pixels
+/// tall on a large screen for trees, 40 and 16 for rocks.
+const TREE_STEPS: [f32; 2] = [22.0, 50.0];
+const ROCK_STEPS: [f32; 2] = [4.0, 10.0];
+
 fn load_models(
     mut commands: Commands,
     assets: Res<AssetServer>,
@@ -133,6 +160,7 @@ fn load_models(
                             GltfAssetLabel::Material { index: p, is_scale_inverted: false }.from_asset(file.clone())
                                 .with_label(format!("Material{p}/std")),
                         ),
+                        levels: None,
                         tinted: Vec::new(),
                     })
                     .collect()
@@ -218,8 +246,8 @@ fn mushrooms(meshes: &mut Assets<Mesh>, materials: &mut Assets<StandardMaterial>
         .iter()
         .map(|(a, b)| {
             vec![
-                Part { mesh: meshes.add(lathe(a, 10)), source: default(), tinted: vec![stem.clone()] },
-                Part { mesh: meshes.add(lathe(b, 14)), source: default(), tinted: caps.clone() },
+                Part { mesh: meshes.add(lathe(a, 10)), source: default(), levels: None, tinted: vec![stem.clone()] },
+                Part { mesh: meshes.add(lathe(b, 14)), source: default(), levels: None, tinted: caps.clone() },
             ]
         })
         .collect()
@@ -275,7 +303,7 @@ fn crystals(meshes: &mut Assets<Mesh>, materials: &mut Assets<StandardMaterial>)
                     face([c, tip, d]);
                 }
             }
-            vec![Part { mesh: meshes.add(solid(pos, nrm, idx)), source: default(), tinted: glow.clone() }]
+            vec![Part { mesh: meshes.add(solid(pos, nrm, idx)), source: default(), levels: None, tinted: glow.clone() }]
         })
         .collect()
 }
@@ -321,8 +349,11 @@ fn scatter(
     mut models: ResMut<Models>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
+    mut meshes: ResMut<Assets<Mesh>>,
     mut items: Query<(&Fixed, &mut Transform, &mut Visibility)>,
+    mut detailed: Query<(&Fixed, &mut Detail, &mut Mesh3d)>,
     mut obstacles: ResMut<Obstacles>,
+    #[cfg(feature = "autoplay")] full: Option<Res<super::FullDetail>>,
 ) {
     obstacles.0.clear();
     let Some(s) = surface else {
@@ -358,6 +389,19 @@ fn scatter(
         }
     }
 
+    #[cfg(feature = "autoplay")]
+    let full = full.is_some();
+    #[cfg(not(feature = "autoplay"))]
+    let full = false;
+    for (f, mut d, mut mesh) in &mut detailed {
+        let distance = ((rot * f.pos - s.pos).length() * UNITS_PER_KM) as f32;
+        let now = if full { 0 } else { level(distance, d.steps, d.now) };
+        if now != d.now {
+            d.now = now;
+            mesh.0 = d.levels[now].clone();
+        }
+    }
+
     if models.world != s.body.name {
         let Models { rocks, conifers, leafy, world, .. } = &mut *models;
         let icy = matches!(s.body.ground, Ground::Ice | Ground::Snow);
@@ -367,6 +411,19 @@ fn scatter(
             for part in set.iter_mut().flatten() {
                 let Some(m) = materials.get(&part.source) else { return };
                 let mut m = m.clone();
+                if part.levels.is_none() {
+                    let Some(mesh) = meshes.get(&part.mesh) else { return };
+                    let simpler = if matches!(m.alpha_mode, AlphaMode::Mask(_)) {
+                        Some([simplify::thin_out(mesh, 0.42), simplify::thin_out(mesh, 0.16)])
+                    } else if tint == rock {
+                        Some([simplify::cluster(mesh, 11), simplify::cluster(mesh, 6)])
+                    } else {
+                        None // trunks are simple already
+                    };
+                    if let Some([Some(a), Some(b)]) = simpler {
+                        part.levels = Some(Arc::new([part.mesh.clone(), meshes.add(a), meshes.add(b)]));
+                    }
+                }
                 m.base_color = tint;
                 if icy {
                     // Blocks of ice, not brown stone.
@@ -452,6 +509,7 @@ fn scatter(
                 return;
             }
             let Some(colour) = needs(dir, sample.ground, rng.next()) else { return };
+            let solid_rock = std::ptr::eq(set, models.rocks.as_slice());
             let model = &set[(rng.next() * set.len() as f64) as usize % set.len()];
             let (east, north) = tangents(dir);
             let upright = if sink > 0.0 { dir.lerp(normal, 0.7).normalize() } else { dir };
@@ -476,6 +534,10 @@ fn scatter(
                 ));
                 if !shadow {
                     e.insert(NotShadowCaster);
+                }
+                if let Some(levels) = &part.levels {
+                    let steps = if solid_rock { ROCK_STEPS } else { TREE_STEPS };
+                    e.insert(Detail { levels: levels.clone(), steps: steps.map(|s| s * size as f32), now: 0 });
                 }
                 spawned.push(e.id());
             }
@@ -535,5 +597,20 @@ fn scatter(
             }
         }
         models.cells.insert(key, spawned);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detail_drops_with_distance_without_flickering() {
+        let steps = [20.0, 50.0];
+        assert_eq!([5.0, 30.0, 80.0].map(|d| level(d, steps, 0)), [0, 1, 2]);
+        // Just inside a limit, whatever is shown stays.
+        assert_eq!((level(19.0, steps, 0), level(19.0, steps, 1)), (0, 1));
+        assert_eq!((level(48.0, steps, 1), level(48.0, steps, 2)), (1, 2));
+        assert_eq!(level(10.0, steps, 2), 0);
     }
 }

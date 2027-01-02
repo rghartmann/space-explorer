@@ -7,6 +7,7 @@
 
 pub mod aphora;
 pub mod bodies;
+mod clouds;
 mod dragons;
 pub use dragons::Dragon;
 mod effects;
@@ -17,14 +18,17 @@ mod lighting;
 pub mod load;
 pub mod materials;
 mod scatter;
+mod simplify;
 mod terrain;
 
 use std::sync::Arc;
 
-use bevy::camera::visibility::NoFrustumCulling;
+use bevy::camera::primitives::Aabb;
+use bevy::camera::visibility::{DynamicSkinnedMeshBounds, NoFrustumCulling};
 use bevy::light::NotShadowCaster;
-use bevy::math::{DQuat, DVec3};
+use bevy::math::{DQuat, DVec3, Vec3A};
 use bevy::prelude::*;
+use bevy::render::occlusion_culling::OcclusionCulling;
 use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, poll_once};
 use bevy::transform::TransformSystems;
 
@@ -79,6 +83,10 @@ pub struct Surface {
     /// 0..1 while air friction heats the hull.
     pub heating: f32,
     pub landed_at: Option<flight::Place>,
+    /// Direction (world axes) to the planet worth looking at from here: the Earth, on the Moon.
+    pub neighbour: Option<DVec3>,
+    /// Seconds the camera has been showing it after landing, until the player looks elsewhere.
+    pub admiring: Option<f32>,
     load: Option<Task<(HeightField, Maps)>>,
 }
 
@@ -138,6 +146,7 @@ impl Plugin for SurfacePlugin {
         app.add_plugins((
             MaterialPlugin::<TerrainMaterial>::default(),
             MaterialPlugin::<AtmosphereMaterial>::default(),
+            clouds::CloudsPlugin,
             effects::EffectsPlugin,
             hud::SurfaceHudPlugin,
             scatter::ScatterPlugin,
@@ -169,7 +178,45 @@ impl Plugin for SurfacePlugin {
                 .after(crate::rendering::logarithmic_distance_render_system)
                 .before(TransformSystems::Propagate)
                 .run_if(in_state(AppState::InGame)),
-        );
+        )
+        .add_systems(Update, (bound_the_boundless, hide_what_hills_cover).run_if(in_state(AppState::InGame)));
+    }
+}
+
+/// Height (km) below which hills can hide a good part of the view.
+const HILLS_MATTER: f64 = 15.0;
+
+/// Near the ground, the graphics card compares the box around each object with the depth of
+/// what was visible a moment ago, and skips everything that is entirely behind it.
+fn hide_what_hills_cover(
+    mut commands: Commands,
+    surface: Option<Res<Surface>>,
+    camera: Query<(Entity, Has<OcclusionCulling>), With<PilotCamera>>,
+    #[cfg(feature = "autoplay")] keep_off: Option<Res<KeepOcclusionOff>>,
+) {
+    let Ok((camera, on)) = camera.single() else { return };
+    // Switching takes some work, so do not do it back and forth around one height.
+    let limit = if on { HILLS_MATTER * 1.3 } else { HILLS_MATTER };
+    let wanted = surface.is_some_and(|s| !s.body.gas && s.field.is_some() && s.clearance < limit);
+    #[cfg(feature = "autoplay")]
+    let wanted = wanted && keep_off.is_none();
+    if wanted && !on {
+        commands.entity(camera).insert(OcclusionCulling);
+    } else if on && !wanted {
+        commands.entity(camera).remove::<OcclusionCulling>();
+    }
+}
+
+/// Objects that must never be culled have no box, or one that does not fit. The comparison with
+/// the depth does not know that and takes them for a single point, so they get a box around
+/// everything.
+#[allow(clippy::type_complexity)]
+fn bound_the_boundless(
+    mut commands: Commands,
+    fresh: Query<Entity, (With<Mesh3d>, Without<DynamicSkinnedMeshBounds>, Added<NoFrustumCulling>)>,
+) {
+    for e in &fresh {
+        commands.entity(e).try_insert(Aabb { center: Vec3A::ZERO, half_extents: Vec3A::splat(1.0e12) });
     }
 }
 
@@ -232,6 +279,10 @@ pub fn enter_system(
     if pos.length() < radius as f64 * 1.02 {
         pos = pos.try_normalize().unwrap_or(DVec3::Y) * radius as f64 * 1.02;
     }
+    let neighbour = (name == "Moon")
+        .then(|| planets.iter().find(|p| p.1.name == "Earth"))
+        .flatten()
+        .map(|(_, earth, _)| (earth.world_pos - centre).normalize());
     let guided = autopilot.active && autopilot.destination_name == name;
     let load = AsyncComputeTaskPool::try_get().map(|pool| {
         pool.spawn(async move {
@@ -258,6 +309,8 @@ pub fn enter_system(
         look: Vec2::ZERO,
         heating: 0.0,
         landed_at: None,
+        neighbour,
+        admiring: None,
         load,
     });
     commands.entity(entity).insert(Visited { mesh: None });
@@ -277,6 +330,7 @@ fn build_world(
     mut images: ResMut<Assets<Image>>,
     mut terrains: ResMut<Assets<TerrainMaterial>>,
     mut airs: ResMut<Assets<AtmosphereMaterial>>,
+    mut skies: ResMut<Assets<clouds::CloudMaterial>>,
 ) {
     let Some(library) = library.filter(|l| l.task.is_none()) else { return };
     let Some(task) = &mut surface.load else { return };
@@ -337,7 +391,13 @@ fn build_world(
             cloud_map,
             noise: library.noise.clone(),
             sun_table: images.add(sun_table(&air, surface.radius as f32)),
+            cloud_picture: library.black.clone(),
         });
+        if c.is_some()
+            && let Some(mut m) = airs.get_mut(&material)
+        {
+            clouds::spawn(&mut commands, &mut images, &mut skies, library.quad.clone(), &mut m);
+        }
         commands.spawn((
             Mesh3d(library.quad.clone()),
             MeshMaterial3d(material),
@@ -428,7 +488,7 @@ fn place_world(
     mut terrains: ResMut<Assets<TerrainMaterial>>,
     mut airs: ResMut<Assets<AtmosphereMaterial>>,
     ship: Query<&Transform, With<Ship>>,
-    camera: Query<&Transform, (With<PilotCamera>, Without<Ship>)>,
+    camera: Query<(&Transform, &Projection), (With<PilotCamera>, Without<Ship>)>,
     mut globe: Query<&mut Transform, (With<Visited>, Without<Ship>, Without<PilotCamera>)>,
     mut patches: Query<
         (&TerrainPatch, &mut Transform, &Visibility),
@@ -439,7 +499,12 @@ fn place_world(
         (With<AtmosphereQuad>, Without<TerrainPatch>, Without<Visited>, Without<Ship>, Without<PilotCamera>),
     >,
     mut shells: Query<&mut Visibility, With<AtmosphereShell>>,
+    #[cfg(feature = "autoplay")] flat: Option<Res<FlatClouds>>,
 ) {
+    #[cfg(feature = "autoplay")]
+    let solid_clouds = flat.is_none();
+    #[cfg(not(feature = "autoplay"))]
+    let solid_clouds = true;
     let Some(s) = surface else { return };
     let rot = s.rotation;
     let turned = rot.as_quat();
@@ -471,7 +536,7 @@ fn place_world(
             m.extension.params.sun = sun;
         }
     }
-    if let (Ok((mut t, m)), Ok(ship), Ok(cam)) = (quad.single_mut(), ship.single(), camera.single()) {
+    if let (Ok((mut t, m)), Ok(ship), Ok((cam, lens))) = (quad.single_mut(), ship.single(), camera.single()) {
         // Sorts the air behind the ship's own transparent effects.
         t.translation = centre;
         if let Some(mut m) = airs.get_mut(&m.0) {
@@ -483,7 +548,15 @@ fn place_world(
             p.fx.x = s.heating;
             p.fx.y = if s.body.gas { 3.0 } else { 1.0 };
             p.fx.z = if s.body.fantasy { 1.0 } else { 0.0 };
+            p.fx.w = if solid_clouds { 1.0 } else { 0.0 };
             p.to_planet = to_planet;
+            if let Projection::Perspective(lens) = lens {
+                let turn = ship.rotation * cam.rotation;
+                let tall = (lens.fov * 0.5).tan();
+                p.right = (turn * Vec3::X * tall * lens.aspect_ratio).extend(p.right.w);
+                p.above = (turn * Vec3::Y * tall).extend(tall);
+                p.ahead = (turn * Vec3::NEG_Z).extend(0.0);
+            }
         }
     }
 }
@@ -508,6 +581,21 @@ pub fn abandon(world: &mut World) {
 #[cfg(feature = "autoplay")]
 #[derive(Resource)]
 pub struct KeepShadowsOff;
+
+/// Lets the autoplay tool compare with and without skipping hidden objects.
+#[cfg(feature = "autoplay")]
+#[derive(Resource)]
+pub struct KeepOcclusionOff;
+
+/// Lets the autoplay tool compare solid clouds with the thin layer.
+#[cfg(feature = "autoplay")]
+#[derive(Resource)]
+pub struct FlatClouds;
+
+/// Lets the autoplay tool compare with full detail at any distance.
+#[cfg(feature = "autoplay")]
+#[derive(Resource)]
+pub struct FullDetail;
 
 /// Whether streaming has caught up, and how many patches are drawn.
 #[cfg(feature = "autoplay")]
@@ -649,6 +737,8 @@ mod tests {
             look: Vec2::ZERO,
             heating: 0.0,
             landed_at: None,
+            neighbour: None,
+            admiring: None,
             load: None,
         });
         for i in 0..20 {

@@ -1,6 +1,6 @@
 use bevy::ecs::message::MessageReader;
 use bevy::input::mouse::MouseMotion;
-use bevy::math::DVec3;
+use bevy::math::{DQuat, DVec3};
 use bevy::prelude::*;
 use bevy::ui_widgets::Activate;
 
@@ -268,11 +268,12 @@ pub fn pilot_freelook_system(
         if keyboard.pressed(KeyCode::ArrowRight) || keyboard.pressed(KeyCode::KeyD) {
             yaw_input -= key_speed;
         }
+        // As with a control stick: forward (up) lowers the nose, back (down) raises it.
         if keyboard.pressed(KeyCode::ArrowUp) {
-            pitch_input += key_speed;
+            pitch_input -= key_speed;
         }
         if keyboard.pressed(KeyCode::ArrowDown) {
-            pitch_input -= key_speed;
+            pitch_input += key_speed;
         }
 
         if keyboard.pressed(KeyCode::KeyQ) || keyboard.pressed(KeyCode::KeyZ) {
@@ -1145,7 +1146,12 @@ pub fn orbit_moons_system(
 ) {
     let dt = time.delta_secs();
     for (mut moon, mut transform, visited) in &mut moon_query {
-        if !visited {
+        if moon.name == "Moon" {
+            // The same side always faces the Earth: longitude 0, which is at -X.
+            if !visited {
+                transform.rotation = DQuat::from_rotation_y(-moon.orbit_angle).as_quat();
+            }
+        } else if !visited {
             transform.rotate_y(moon.rotation_speed * AXIAL_ROTATION_SCALE * dt);
             // Rounding errors would otherwise add up over thousands of frames.
             transform.rotation = transform.rotation.normalize();

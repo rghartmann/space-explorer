@@ -596,7 +596,11 @@ pub fn setup_scene(
     // Earth's Satellite: The Moon (0.00257 AU / 384,400 km orbit around Earth)
     let moon_orbit_radius = 384400.0; // 384,400 km orbit
     let moon_orbit_speed = 0.0547; // 27.3d orbit
-    let moon_angle = next_orbit_angle();
+    // Still drawn, so that the worlds after this one keep their places.
+    let _ = next_orbit_angle();
+    // A little over half of the Earth is lit as seen from here, and the sun is up over the
+    // part of the Moon where the Earth stands low above the horizon.
+    let moon_angle = earth_angle + 98f32.to_radians();
     let moon_pos = earth_pos
         + Vec3::new(
             moon_orbit_radius * moon_angle.cos(),
@@ -620,7 +624,7 @@ pub fn setup_scene(
                 orbit_radius: moon_orbit_radius,
                 orbit_speed: moon_orbit_speed,
                 orbit_angle: moon_angle as f64,
-                rotation_speed: 0.0547, // Synchronous rotation
+                rotation_speed: 0.0547, // not used: it always faces the Earth
                 world_pos: moon_pos.as_dvec3(),
             },
             Mesh3d(moon_mesh),
